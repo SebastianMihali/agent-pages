@@ -172,7 +172,7 @@ export function RevisionHistory({ site, dirty, onRestored, onUnauthorized }: {
       </div>
     </div>}
     {command && <Dialog label="Confirm revision restore" title="Restore revision?" busy={restoring} onClose={() => setCommand(null)}
-      actions={<><Button disabled={restoring || dirty} onClick={() => void restore()}>{restoring && <Spinner />}Confirm restore</Button><Button autoFocus variant="secondary" disabled={restoring} onClick={() => setCommand(null)}>Cancel</Button></>}>
+      actions={<><Button disabled={restoring || dirty} onClick={() => void restore()}>{restoring && <Spinner />}Confirm restore</Button><Button data-autofocus variant="secondary" disabled={restoring} onClick={() => setCommand(null)}>Cancel</Button></>}>
       <p className="mt-2 text-sm leading-6 text-slate-600">Publish the files from {command.publishedVersion === null ? 'an earlier revision' : `v${command.publishedVersion}`} ({command.revisionId.slice(0, 8)}) as the current version of “{site.name}”? Visitors will see these files immediately if the site is public.</p>
       {dirty && <p className="mt-3 text-sm text-amber-800">Save or discard your editor draft before restoring.</p>}
       {restoreError && <div className="mt-3"><ErrorMessage>{restoreError}</ErrorMessage></div>}

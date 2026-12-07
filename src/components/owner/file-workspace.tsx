@@ -229,7 +229,7 @@ export function FileWorkspace({ siteId, files, hasMore, loadingMore, onLoadMore,
         setConfirmDiscard(false)
         setDrafts((current) => { const next = { ...current }; delete next[selected]; return next })
         void openFile(selected, true)
-      }}>Discard changes</Button><Button autoFocus variant="secondary" onClick={() => setConfirmDiscard(false)}>Keep editing</Button></>}>
+      }}>Discard changes</Button><Button data-autofocus variant="secondary" onClick={() => setConfirmDiscard(false)}>Keep editing</Button></>}>
       <p className="mt-2 text-sm leading-6 text-slate-500">The current saved file will be loaded. Your unsaved edits to this file will be lost.</p>
     </Dialog>}
   </section>

@@ -481,7 +481,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
               {changingVisibility && <Spinner />}
               Make site public
             </Button>
-            <Button autoFocus disabled={changingVisibility} onClick={() => { setConfirmPublic(false); setError(null) }} variant="secondary">Cancel</Button>
+            <Button data-autofocus disabled={changingVisibility} onClick={() => { setConfirmPublic(false); setError(null) }} variant="secondary">Cancel</Button>
           </>}>
           <p className="mt-2 text-sm leading-6 text-slate-600">Anyone can view and download all files without signing in.</p>
           <p className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-slate-600">{site.url}</p>
@@ -524,7 +524,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             {deleting && <Spinner />}
             Delete permanently
           </Button>
-          <Button autoFocus disabled={deleting} onClick={() => setDeleteCommand(null)} variant="secondary">Cancel deletion</Button>
+          <Button data-autofocus disabled={deleting} onClick={() => setDeleteCommand(null)} variant="secondary">Cancel deletion</Button>
         </>}>
         <p className="mt-2 text-sm leading-6 text-slate-600">Its URL will stop working. This cannot be undone. Export a ZIP first if you need a copy.</p>
         {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
@@ -576,7 +576,7 @@ function ExpirationDialog({ site, preset, onPresetChange, busy, error, onSave, o
   return <Dialog label="Change expiration" title="Change expiration" busy={busy} onClose={onClose}
     actions={<>
       <Button disabled={busy} onClick={onSave}>{busy && <Spinner />}Save expiration</Button>
-      <Button autoFocus disabled={busy} onClick={onClose} variant="secondary">Cancel</Button>
+      <Button data-autofocus disabled={busy} onClick={onClose} variant="secondary">Cancel</Button>
     </>}>
     <p className="mt-2 text-sm leading-6 text-slate-600">
       {site.expiresAt ? <>“{site.name}” currently expires on {formatDate(site.expiresAt)}.</> : <>“{site.name}” currently never expires.</>}
