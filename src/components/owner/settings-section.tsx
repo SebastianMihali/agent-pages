@@ -266,7 +266,7 @@ function PrivacySettings({ settings, save, onUnauthorized }: { settings: Browser
         onClose={() => { setConfirmRemoval(false); setError(null) }}
         actions={<>
           <Button disabled={busy} onClick={() => void persist()} variant="danger">{busy && <Spinner />}Remove policy</Button>
-          <Button autoFocus disabled={busy} onClick={() => setConfirmRemoval(false)} variant="secondary">Cancel</Button>
+          <Button data-autofocus disabled={busy} onClick={() => setConfirmRemoval(false)} variant="secondary">Cancel</Button>
         </>}>
         <p className="mt-2 text-sm leading-6 text-slate-600">
           Every site stops counting visits, and <span className="font-mono text-xs">/_agent/privacy</span> returns 404, so existing privacy links break. Statistics already collected are kept.
