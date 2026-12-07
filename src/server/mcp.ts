@@ -20,7 +20,7 @@ export function createMcpHandler(config: AppConfig, dependencies: {
         return new Response(null, { status: 405, headers: { allow: 'POST', 'cache-control': 'no-store' } })
       }
       const parsedBody = await readJson(request, config.limits.maxJsonBodyBytes)
-      server = new McpServer({ name: 'agent-pages', version: '0.2.0' }, { instructions: dependencies.instructions?.(principal) })
+      server = new McpServer({ name: 'agent-pages', version: '0.3.0' }, { instructions: dependencies.instructions?.(principal) })
       dependencies.register(server, principal)
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
       await server.connect(transport)
