@@ -69,12 +69,12 @@ Changing the configured username or password hash requires a restart. Startup pr
 
 ## Statistics
 
-Agent Pages can count visits to public sites itself, without cookies, tracking scripts or third parties. Collection is off by default. Set `ANALYTICS_ENABLED=true` to start, and read the rest of this section first: the operator is responsible for the privacy notice.
+Agent Pages can count visits to public sites itself, without cookies, tracking scripts or third parties. Statistics are turned on per site, from the site detail in the dashboard, the API or MCP; new sites start with them off. Read the rest of this section before turning them on: the operator is responsible for the privacy notice.
 
 What is counted:
 
 - A **page view** is a GET top-level navigation to an HTML file of a public site that returns 200. Assets, redirects, HEAD requests and navigations that return 404 are not page views; the 404s are counted separately.
-- Requests are ignored when their User-Agent is empty or identifies a crawler, link previewer or monitor (`isbot`), when Fetch Metadata shows they are not a document navigation, when they are prefetches or prerenders, and when the browser sends `DNT: 1` or `Sec-GPC: 1`. Visits to private sites are never counted.
+- Requests are ignored when their User-Agent is empty or identifies a crawler, link previewer or monitor (`isbot`), when Fetch Metadata shows they are not a document navigation, when they are prefetches or prerenders, and when the browser sends `DNT: 1` or `Sec-GPC: 1`. Visits to private sites, and to sites with statistics off, are never counted.
 - A **visitor** is recognized within one site and one UTC day by an HMAC-SHA-256 of the site ID, IP address and User-Agent, keyed by a random salt. The salt and the day's visitor hashes are stored in SQLite so a restart does not double-count, and both are deleted when the UTC day changes. Visitors cannot be linked across days or sites.
 - Kept per site and day: page views, visitors and 404s, plus page path (without query string), referrer host, country, browser and OS family, device class and primary language. IP addresses, full User-Agent strings, query strings and referrer paths are never stored. Each site, day and dimension keeps at most 100 distinct values.
 - Daily aggregates are deleted after 25 months, and with their site when it is reclaimed.
@@ -131,7 +131,7 @@ When the proxy runs in a container network, connect it to port 3000 without publ
 
 ## Reverse proxy
 
-Route both the exact application host and `*.CONTENT_BASE_DOMAIN` to the same container. Preserve the original external `Host`, replace rather than append trusted forwarded host/protocol fields, and prevent direct public access to port 3000. When [statistics](#statistics) are enabled, the proxy must add the client address to `X-Forwarded-For` (or the header set in `CLIENT_IP_HEADER`). Reject unknown hosts at the proxy as well as in the application.
+Route both the exact application host and `*.CONTENT_BASE_DOMAIN` to the same container. Preserve the original external `Host`, replace rather than append trusted forwarded host/protocol fields, and prevent direct public access to port 3000. When any site has [statistics](#statistics) on, the proxy must add the client address to `X-Forwarded-For` (or the header set in `CLIENT_IP_HEADER`). Reject unknown hosts at the proxy as well as in the application.
 
 Terminate TLS at the proxy and force HTTPS. Disable proxy response caching for application and site responses, and pass the application's security headers through unchanged; replacing `Permissions-Policy` can block camera, microphone or geolocation on sites or expose them on the application. Do not rewrite site paths: uploaded content starts at `/` on its isolated hostname. Preserve request methods and bodies, including JSON bodies on `DELETE`, streamed multipart uploads, and POST requests to the reserved `/_agent/session` handoff. Set the proxy body limit above `MAX_MULTIPART_BODY_MB` so the configured payload plus multipart framing and headers can pass. Allow at least 120 seconds for `/web` multipart requests; `/api` keeps the application's 30-second body deadline.
 

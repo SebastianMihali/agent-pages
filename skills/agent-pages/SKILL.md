@@ -29,7 +29,7 @@ Use `delete_site` for a requested whole-site deletion, with its current version 
 
 ## Statistics
 
-Use `get_site_stats` when the user asks how a site is doing. Pass `siteId` for one site, or omit it for all active sites, and `days` from 1 to 365 (default 30). Only public sites are measured, and only when the installation has collection enabled (`enabled`). Visitors are counted once per site and UTC day, so the visitor total of a range is a sum of daily visitors, not distinct people. Report the numbers as given; do not infer individual behavior from them.
+Use `get_site_stats` when the user asks how a site is doing. Pass `siteId` for one site, or omit it for all active sites, and `days` from 1 to 365 (default 30). Only public sites with statistics turned on are measured; `collecting` says whether new visits are being counted. Statistics are off for new sites. Turn them on with `set_site_analytics` (or `analytics: true` in `create_site`) only when the user asks. Visitors are counted once per site and UTC day, so the visitor total of a range is a sum of daily visitors, not distinct people. Report the numbers as given; do not infer individual behavior from them.
 
 ## Constraints and completion
 

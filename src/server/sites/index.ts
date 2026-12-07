@@ -25,6 +25,8 @@ export type SiteView = Readonly<{
   expiresAt: string | null
   sizeBytes: number
   fileCount: number
+  /** Whether visits are counted while the site is public. */
+  analytics: boolean
 }>
 
 export type ManifestEntry = Readonly<{
@@ -107,6 +109,7 @@ export interface RevisionLease {
     ownerId: string
     visibility: Visibility
     visibilityGeneration: number
+    analytics: boolean
     expiresAt: Date | null
   }>
   readonly revisionId: string
@@ -136,6 +139,7 @@ export interface SiteModule {
     files: readonly FileInput[]
     maximumUploadBytes?: number
     expiresInSeconds?: number | null
+    analytics?: boolean
   }>): Promise<CreateResult>
   listSites(principal: Principal, query?: Readonly<{ cursor?: string; limit?: number }>): Promise<Readonly<{
     sites: readonly SiteView[]
@@ -160,6 +164,12 @@ export interface SiteModule {
     siteId: string
     expectedVersion: number
     visibility: Visibility
+  }>): Promise<SiteMutationResult>
+  setAnalytics(principal: Principal, command: Readonly<{
+    operationId: string
+    siteId: string
+    expectedVersion: number
+    analytics: boolean
   }>): Promise<SiteMutationResult>
   setExpiration(principal: Principal, command: Readonly<{
     operationId: string

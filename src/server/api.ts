@@ -35,7 +35,7 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
         if (Object.hasOwn(query, 'siteId')) throw new DomainError('INVALID_INPUT', 'Site identity belongs in the route path')
         return json(await analytics.getStats(principal, parseSiteInput(schemas.stats, query)))
       }
-      const match = /^\/api\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|export|revisions|restore|stats))?)?$/.exec(url.pathname)
+      const match = /^\/api\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|analytics|export|revisions|restore|stats))?)?$/.exec(url.pathname)
       if (!match) throw new DomainError('NOT_FOUND', 'Not found')
       const [, siteId, resource] = match
       if (siteId && resource === 'export') return await exportResponse(request, sites, principal, siteId)
@@ -91,10 +91,13 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
       if (siteId && resource === 'expiration' && request.method === 'PUT') {
         return json(await sites.setExpiration(principal, { ...parseSiteInput(schemas.expiration, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
       }
+      if (siteId && resource === 'analytics' && request.method === 'PUT') {
+        return json(await sites.setAnalytics(principal, { ...parseSiteInput(schemas.analytics, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
+      }
       if (siteId && !resource && request.method === 'DELETE') {
         return json(await sites.deleteSite(principal, { ...parseSiteInput(schemas.delete, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
       }
-      const allow = !siteId ? 'GET, POST' : !resource ? 'GET, DELETE' : resource === 'files' ? 'GET, PUT' : resource === 'files/delete' || resource === 'restore' ? 'POST' : resource === 'visibility' || resource === 'expiration' ? 'PUT' : 'GET'
+      const allow = !siteId ? 'GET, POST' : !resource ? 'GET, DELETE' : resource === 'files' ? 'GET, PUT' : resource === 'files/delete' || resource === 'restore' ? 'POST' : resource === 'visibility' || resource === 'expiration' || resource === 'analytics' ? 'PUT' : 'GET'
       return new Response(null, { status: 405, headers: { ...responseHeaders, allow } })
     } catch (error) { return errorResponse(error) }
   }

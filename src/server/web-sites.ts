@@ -34,6 +34,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
   const fileDeletion = schemas.deleteFiles.extend({ csrfToken: z.string().max(128) })
   const visibility = schemas.visibility.extend({ csrfToken: z.string().max(128) })
   const expiration = schemas.expiration.extend({ csrfToken: z.string().max(128) })
+  const analyticsToggle = schemas.analytics.extend({ csrfToken: z.string().max(128) })
   const restore = schemas.restore.extend({ csrfToken: z.string().max(128) })
   const fileRead = schemas.read.extend({ mode: z.enum(['download', 'preview']).optional() })
     .refine((input) => !input.revisionId || input.mode !== undefined)
@@ -42,7 +43,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
     defaultExpiresInSeconds: z.number().int().refine((value) => allowedDefaultExpiresInSeconds.has(value)).nullable() })
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url)
-    const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|export|revisions|restore|stats))?)?$/.exec(url.pathname)
+    const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|analytics|export|revisions|restore|stats))?)?$/.exec(url.pathname)
     const overview = url.pathname === '/web/overview'
     const stats = analytics && (url.pathname === '/web/stats' || web?.[2] === 'stats')
     const ownerSettings = url.pathname === '/web/settings'
@@ -169,7 +170,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         return json(await sites.editFile(session, { siteId, operationId: input.operationId, expectedVersion: input.expectedVersion,
           path: input.path, content: input.content }))
       }
-      if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration') {
+      if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration' && action !== 'analytics') {
         const query: Record<string, unknown> = Object.fromEntries(url.searchParams)
         if (query.limit !== undefined) query.limit = Number(query.limit)
         if (!siteId) return json(await sites.listSites(session, parseInput(schemas.list, query)))
@@ -193,6 +194,12 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
         return json(await sites.setExpiration(session, { operationId: input.operationId,
           expectedVersion: input.expectedVersion, expiresInSeconds: input.expiresInSeconds, siteId }))
+      }
+      if (request.method === 'POST' && action === 'analytics') {
+        const input = parseInput(analyticsToggle, await readJson(request, 4096))
+        auth.verifySessionCsrf(sessionToken, input.csrfToken)
+        return json(await sites.setAnalytics(session, { operationId: input.operationId,
+          expectedVersion: input.expectedVersion, analytics: input.analytics, siteId }))
       }
       return new Response(null, { status: 405 })
     } catch (error) { return errorResponse(error) }

@@ -61,12 +61,11 @@ describe('collection and reporting', () => {
   const cleanup: Array<() => Promise<void>> = []
   afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step() })
 
-  async function setup(enabled = true) {
+  async function setup() {
     const directory = await mkdtemp(join(tmpdir(), 'agp-analytics-'))
     const db = openDatabase(directory)
     const config = parseConfig({ DATA_DIR: directory, APP_ORIGIN: 'https://app.example.com', CONTENT_BASE_DOMAIN: 'sites.example.com',
-      ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'a'.repeat(32)}$${'b'.repeat(64)}`,
-      ANALYTICS_ENABLED: String(enabled) })
+      ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'a'.repeat(32)}$${'b'.repeat(64)}` })
     let clock = Date.parse('2026-12-07T10:00:00Z')
     const auth = createAuth(db, config)
     const sites = await createSiteModule(config, db, { now: () => new Date(clock) })
@@ -74,8 +73,8 @@ describe('collection and reporting', () => {
     cleanup.push(async () => { analytics.close(); await sites.close(); db.close(); await rm(directory, { recursive: true, force: true }) })
     const principal = { ownerId: auth.ownerId }
     const content = createContentHandler(config, sites, createAccess(db, auth, sites), analytics)
-    async function publicSite(name: string, visibility: 'public' | 'private' = 'public') {
-      const { site } = await sites.createSite(principal, { operationId: randomUUID(), name, files: [
+    async function publicSite(name: string, visibility: 'public' | 'private' = 'public', analytics = true) {
+      const { site } = await sites.createSite(principal, { operationId: randomUUID(), name, analytics, files: [
         { path: 'index.html', content: '<h1>Home</h1>' }, { path: 'guide/index.html', content: '<h1>Guide</h1>' },
         { path: 'style.css', content: 'body{}' }, { path: '404.html', content: 'Missing' },
       ] })
@@ -105,7 +104,7 @@ describe('collection and reporting', () => {
     expect(await visit(site, '/', { 'sec-purpose': 'prefetch' })).toBe(200)
 
     const stats = await analytics.getStats(principal, { siteId: site.id, days: 7 })
-    expect(stats).toMatchObject({ enabled: true, site: { id: site.id, name: 'Measured' }, days: 7, from: '2026-12-01', to: '2026-12-07',
+    expect(stats).toMatchObject({ collecting: true, site: { id: site.id, name: 'Measured' }, days: 7, from: '2026-12-01', to: '2026-12-07',
       totals: { pageviews: 4, visitors: 2, notFound: 1 }, sites: [] })
     expect(stats.daily).toHaveLength(7)
     expect(stats.daily.at(-1)).toEqual({ date: '2026-12-07', pageviews: 4, visitors: 2, notFound: 1 })
@@ -128,18 +127,34 @@ describe('collection and reporting', () => {
     expect(stored).not.toContain('Chrome/131')
   })
 
-  it('does not measure private sites, or anything when collection is disabled', async () => {
-    const enabled = await setup()
-    const hidden = await enabled.publicSite('Hidden', 'private')
-    await enabled.visit(hidden, '/')
-    expect((await enabled.analytics.getStats(enabled.principal, { siteId: hidden.id })).totals.pageviews).toBe(0)
+  it('measures only public sites with statistics turned on, and keeps history when turned off', async () => {
+    const { sites, analytics, principal, publicSite, visit } = await setup()
+    const hidden = await publicSite('Hidden', 'private')
+    await visit(hidden, '/')
+    expect(await analytics.getStats(principal, { siteId: hidden.id })).toMatchObject({ collecting: false, totals: { pageviews: 0 } })
 
-    const disabled = await setup(false)
-    const site = await disabled.publicSite('Unmeasured')
-    expect(await disabled.visit(site, '/')).toBe(200)
-    const stats = await disabled.analytics.getStats(disabled.principal, { siteId: site.id })
-    expect(stats.enabled).toBe(false)
-    expect(stats.totals.pageviews).toBe(0)
+    const unmeasured = await publicSite('Unmeasured', 'public', false)
+    expect(unmeasured.analytics).toBe(false)
+    expect(await visit(unmeasured, '/')).toBe(200)
+    expect(await analytics.getStats(principal, { siteId: unmeasured.id })).toMatchObject({ collecting: false, totals: { pageviews: 0 } })
+
+    const measured = await publicSite('Measured')
+    await visit(measured, '/')
+    const off = await sites.setAnalytics(principal, { siteId: measured.id, operationId: randomUUID(), expectedVersion: measured.version, analytics: false })
+    expect(off.site).toMatchObject({ analytics: false, version: measured.version + 1 })
+    await visit(measured, '/')
+    expect(await analytics.getStats(principal, { siteId: measured.id })).toMatchObject({ collecting: false, totals: { pageviews: 1 } })
+  })
+
+  it('defaults new sites to statistics off and replays analytics changes', async () => {
+    const { sites, principal } = await setup()
+    const { site } = await sites.createSite(principal, { operationId: randomUUID(), name: 'Default', files: [{ path: 'index.html', content: 'x' }] })
+    expect(site.analytics).toBe(false)
+    const command = { siteId: site.id, operationId: randomUUID(), expectedVersion: site.version, analytics: true }
+    const first = await sites.setAnalytics(principal, command)
+    expect(await sites.setAnalytics(principal, command)).toEqual(first)
+    const unchanged = await sites.setAnalytics(principal, { ...command, operationId: randomUUID(), expectedVersion: first.site.version })
+    expect(unchanged.site.version).toBe(first.site.version)
   })
 
   it('forgets visitors and deletes the salt when the day changes', async () => {
@@ -168,7 +183,7 @@ describe('collection and reporting', () => {
     analytics.close()
     const restarted = await createAnalytics(config, db, sites, { now: () => Date.parse('2026-12-07T18:00:00Z') })
     try {
-      restarted.record(new Request(`${site.url}/`, { headers: { ...navigation, 'x-forwarded-for': '203.0.113.7' } }), { siteId: site.id, path: '/', notFound: false })
+      restarted.record(new Request(`${site.url}/`, { headers: { ...navigation, 'x-forwarded-for': '203.0.113.7' } }), { site: { id: site.id, visibility: 'public', analytics: true }, path: '/', notFound: false })
       expect((await restarted.getStats(principal, { siteId: site.id, days: 1 })).totals).toMatchObject({ pageviews: 2, visitors: 1 })
     } finally { restarted.close() }
   })

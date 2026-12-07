@@ -67,10 +67,8 @@ export function createContentHandler(config: AppConfig, sites: SiteModule, acces
         return missing(request.method === 'HEAD')
       }
       const path = contentPath(url.pathname)
-      // Only public sites are measured: a private site's visitors are its owner.
-      const count = lease.site.visibility === 'public' && analytics
-        ? (notFound: boolean) => analytics.record(request, { siteId, path: `/${path}`, notFound })
-        : () => {}
+      const site = lease.site
+      const count = (notFound: boolean) => analytics?.record(request, { site: { id: siteId, visibility: site.visibility, analytics: site.analytics }, path: `/${path}`, notFound })
       const files = new Map(lease.manifest.map((entry) => [entry.path, entry]))
       let target = path === '' ? 'index.html' : path.endsWith('/') ? `${path}index.html` : path
       let status = 200

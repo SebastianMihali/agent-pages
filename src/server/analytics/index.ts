@@ -13,8 +13,11 @@ export type StatsEntry = Readonly<{ value: string; pageviews: number; visitors: 
 export type DailyStats = Readonly<{ date: string; pageviews: number; visitors: number; notFound: number }>
 export type SiteStatsSummary = Readonly<{ siteId: string; name: string; pageviews: number; visitors: number }>
 export type Stats = Readonly<{
-  /** Whether this installation is currently collecting statistics. Stored statistics remain readable either way. */
-  enabled: boolean
+  /**
+   * Whether visits are being counted now: for a site, it is public with statistics turned on;
+   * for the installation, at least one such site exists. Stored statistics remain readable either way.
+   */
+  collecting: boolean
   /** The site these statistics describe, or null for all active sites of the owner. */
   site: Readonly<{ id: string; name: string }> | null
   days: number
@@ -27,10 +30,17 @@ export type Stats = Readonly<{
   sites: readonly SiteStatsSummary[]
 }>
 
-export type ContentHit = Readonly<{ siteId: string; path: string; notFound: boolean }>
+export type ContentHit = Readonly<{
+  site: Readonly<{ id: string; visibility: 'public' | 'private'; analytics: boolean }>
+  path: string
+  notFound: boolean
+}>
 
 export interface Analytics {
-  /** Count a response served by a public site. Never throws; it must not affect serving. */
+  /**
+   * Count a response served by a site. Only public sites with statistics turned on are counted.
+   * Never throws; it must not affect serving.
+   */
   record(request: Request, hit: ContentHit): void
   getStats(principal: Principal, query: Readonly<{ siteId?: string; days?: number }>): Promise<Stats>
   flush(): void
@@ -96,7 +106,7 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
   migrate(sql)
   const settings = config.analytics
   const now = options.now ?? Date.now
-  const countryOf = options.countryOf ?? (settings.enabled ? await openCountryLookup(settings.geoipDatabasePath) : () => null)
+  const countryOf = options.countryOf ?? await openCountryLookup(settings.geoipDatabasePath)
   let salt: { day: string; value: Buffer } | undefined
   let maintainedDay: string | undefined
   let pending: PendingHit[] = []
@@ -192,15 +202,15 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
 
   return {
     record(request, hit) {
-      if (!settings.enabled) return
+      if (hit.site.visibility !== 'public' || !hit.site.analytics) return
       try {
         if (skipReason(request) !== null) return
         const day = utcDay(now())
         const agent = request.headers.get('user-agent')!.trim()
         const address = clientAddress(request.headers, settings.clientIpHeader)
-        const visitor = createHmac('sha256', saltFor(day)).update(`${hit.siteId}\n${address}\n${agent}`).digest().subarray(0, 16)
+        const visitor = createHmac('sha256', saltFor(day)).update(`${hit.site.id}\n${address}\n${agent}`).digest().subarray(0, 16)
         const { browser, os, device } = software(agent)
-        pending.push({ siteId: hit.siteId, day, notFound: hit.notFound, visitor, dimensions: hit.notFound ? [] : [
+        pending.push({ siteId: hit.site.id, day, notFound: hit.notFound, visitor, dimensions: hit.notFound ? [] : [
           ['page', hit.path.slice(0, 512)],
           ['referrer', referrerHost(request.headers, new URL(request.url).hostname)],
           ['country', countryOf(address)],
@@ -234,8 +244,12 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
       const summaries = site ? [] : sql.prepare(`SELECT s.id siteId, s.name name, sum(d.pageviews) pageviews, sum(d.visitors) visitors
         FROM analytics_daily d ${scope} GROUP BY s.id HAVING sum(d.pageviews)>0 ORDER BY pageviews DESC, visitors DESC, s.name LIMIT 50`)
         .all(...range) as SiteStatsSummary[]
+      const collecting = site
+        ? site.visibility === 'public' && site.analytics && (site.expiresAt === null || Date.parse(site.expiresAt) > now())
+        : !!sql.prepare(`SELECT 1 FROM sites WHERE owner_id=? AND lifecycle='active' AND visibility='public' AND analytics=1
+            AND (expires_at_ms IS NULL OR expires_at_ms>?) LIMIT 1`).get(principal.ownerId, now())
       return {
-        enabled: settings.enabled,
+        collecting,
         site: site ? { id: site.id, name: site.name } : null,
         days, from, to, totals, daily,
         top: {

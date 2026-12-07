@@ -16,6 +16,16 @@ test('visits to a public site appear in its statistics and the overview', async 
   ])
   const { site } = await setVisibility(page.request, key, created.site, 'public')
 
+  // New sites start with statistics off; the owner turns them on from the site detail.
+  await page.getByRole('button', { name: 'Sites', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh site list' }).click()
+  await page.getByRole('button', { name: new RegExp(name) }).click()
+  const statistics = page.getByRole('region', { name: 'Statistics' })
+  await expect(statistics.getByText('Statistics are off for this site.')).toBeVisible()
+  await statistics.getByRole('button', { name: 'Turn on statistics' }).click()
+  await expect(statistics.getByRole('button', { name: 'Turn off statistics' })).toBeVisible()
+  await expect(statistics.getByText('Statistics are off for this site.')).toBeHidden()
+
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true, userAgent: visitorAgent, locale: 'it-IT' })
   try {
     const tab = await visitor.newPage()
@@ -25,10 +35,8 @@ test('visits to a public site appear in its statistics and the overview', async 
     await tab.goto(`${site.url}/missing`)
   } finally { await visitor.close() }
 
-  await page.getByRole('button', { name: 'Sites', exact: true }).click()
-  await page.getByRole('button', { name: 'Refresh site list' }).click()
-  await page.getByRole('button', { name: new RegExp(name) }).click()
-  const statistics = page.getByRole('region', { name: 'Statistics' })
+  // Switching the period fetches fresh statistics after the visits.
+  await statistics.getByRole('button', { name: '7 days' }).click()
   const total = (label: string) => statistics.locator('dl > div').filter({ has: page.getByRole('term').getByText(label, { exact: true }) }).getByRole('definition')
   await expect(total('Page views')).toHaveText('2')
   await expect(total('Visitors')).toHaveText('1')

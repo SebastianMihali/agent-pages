@@ -266,6 +266,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   const [loading, setLoading] = useState(true)
   const [loadingFiles, setLoadingFiles] = useState(false)
   const [changingVisibility, setChangingVisibility] = useState(false)
+  const [changingAnalytics, setChangingAnalytics] = useState(false)
   const [changingExpiration, setChangingExpiration] = useState(false)
   const [editingExpiration, setEditingExpiration] = useState(false)
   const [expirationPreset, setExpirationPreset] = useState('604800')
@@ -361,6 +362,20 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
     } finally {
       setChangingVisibility(false)
     }
+  }
+
+  async function setAnalytics(analytics: boolean) {
+    if (!site) return
+    setChangingAnalytics(true)
+    setError(null)
+    try {
+      await requestJson(`/web/sites/${encodeURIComponent(site.id)}/analytics`, {
+        method: 'POST', body: JSON.stringify({ csrfToken, operationId: crypto.randomUUID(), expectedVersion: site.version, analytics }),
+      })
+      await Promise.all([loadDetail(), onChanged()])
+    } catch (cause) {
+      await reportMutationFailure(cause)
+    } finally { setChangingAnalytics(false) }
   }
 
   async function deleteSite() {
@@ -518,7 +533,12 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
 
       </div>
       <div className="border-t border-slate-100 p-5 sm:p-6">
-        <StatsPanel siteId={site.id} visibility={site.visibility} onUnauthorized={onUnauthorized} />
+        <StatsPanel site={site} onUnauthorized={onUnauthorized} controls={!expired && <Button size="small" variant="secondary"
+          disabled={editorDirty || changingAnalytics || changingVisibility || deleting || deleteCommand !== null}
+          onClick={() => void setAnalytics(!site.analytics)}>
+          {changingAnalytics && <Spinner />}
+          {site.analytics ? 'Turn off statistics' : 'Turn on statistics'}
+        </Button>} />
       </div>
       {!expired && <RevisionHistory site={site} dirty={editorDirty} onRestored={async () => { await Promise.all([loadDetail(), onChanged()]) }} onUnauthorized={onUnauthorized} />}
       {deleteCommand && <Dialog label="Confirm site deletion" title={<>Delete “{site.name}” permanently?</>} busy={deleting}

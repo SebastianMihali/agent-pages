@@ -42,12 +42,12 @@ async function fixture(overrides: Record<string, string> = {}, options: SiteModu
 
 describe('owner site web operations', () => {
   it('reads statistics with an owner session from the same origin only', async () => {
-    const { auth, send, sites, handle, config, cookie } = await fixture({ ANALYTICS_ENABLED: 'true' })
+    const { auth, send, sites, handle, config, cookie } = await fixture()
     const { site } = await sites.createSite({ ownerId: auth.ownerId }, { operationId: crypto.randomUUID(), name: 'Web stats',
       files: [{ path: 'index.html', content: 'measured' }] })
     const overview = await send('/web/stats?days=7')
     expect(overview.status).toBe(200)
-    expect(await overview.json()).toMatchObject({ enabled: true, site: null, days: 7, totals: { pageviews: 0 } })
+    expect(await overview.json()).toMatchObject({ collecting: false, site: null, days: 7, totals: { pageviews: 0 } })
     expect(await (await send(`/web/sites/${site.id}/stats`)).json()).toMatchObject({ site: { id: site.id, name: 'Web stats' }, days: 30 })
     expect((await send('/web/stats?days=400')).status).toBe(400)
     expect((await send('/web/stats?siteId=x')).status).toBe(400)
@@ -56,6 +56,24 @@ describe('owner site web operations', () => {
     for (const headers of [{}, { cookie, 'sec-fetch-site': 'same-site' }] as Record<string, string>[]) {
       expect((await handle(new Request(`${config.appOrigin}/web/stats`, { headers })))!.status).toBe(401)
     }
+  })
+
+  it('turns statistics on and off with a session and CSRF, and rejects stale versions', async () => {
+    const { auth, csrfToken, send, sites, handle, config } = await fixture()
+    const { site } = await sites.createSite({ ownerId: auth.ownerId }, { operationId: crypto.randomUUID(), name: 'Toggle',
+      files: [{ path: 'index.html', content: 'measured' }] })
+    const path = `/web/sites/${site.id}/analytics`
+    const command = { csrfToken, operationId: crypto.randomUUID(), expectedVersion: 1, analytics: true }
+    expect((await handle(new Request(config.appOrigin + path, { method: 'POST', body: JSON.stringify(command) })))!.status).toBe(401)
+    expect((await send(path, 'POST', { ...command, csrfToken: 'wrong' })).status).toBe(401)
+    expect((await send(path, 'POST', { ...command, analytics: 'yes' })).status).toBe(400)
+    expect((await send(path, 'POST', { ...command, expectedVersion: 2 })).status).toBe(409)
+    expect((await send(path)).status).toBe(405)
+    const response = await send(path, 'POST', command)
+    expect(response.status).toBe(200)
+    const receipt = await response.json()
+    expect(receipt.site).toMatchObject({ analytics: true, version: 2 })
+    expect(await (await send(path, 'POST', command)).json()).toEqual(receipt)
   })
 
   it('lists and restores retained revisions with session auth, origin and CSRF checks', async () => {

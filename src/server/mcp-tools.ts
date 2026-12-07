@@ -91,12 +91,16 @@ export function registerSiteTools(server: McpServer, principal: Principal, sites
     description: 'Explicitly make a site public, allowing anyone to read it, or private, revoking subsequent anonymous access. Does not recall downloaded copies.',
     inputSchema: schemas.visibility.extend({ siteId }), annotations: writeAnnotations,
   }, (input) => result(() => sites.setVisibility(principal, input), 'Site visibility changed.'))
+  server.registerTool('set_site_analytics', {
+    description: 'Turn cookieless visit statistics on or off for an owned site. Visits are counted only while the site is public. Turning statistics off keeps earlier statistics. Requires current expectedVersion and an operationId UUID.',
+    inputSchema: schemas.analytics.extend({ siteId }), annotations: writeAnnotations,
+  }, (input) => result(() => sites.setAnalytics(principal, input), 'Site statistics setting changed.'))
   server.registerTool('set_site_expiration', {
     description: 'Set an owned site expiration relative to this call, or remove expiration with null. Expired sites cannot be revived.',
     inputSchema: schemas.expiration.extend({ siteId }), annotations: writeAnnotations,
   }, (input) => result(() => sites.setExpiration(principal, input), 'Site expiration changed.'))
   if (analytics) server.registerTool('get_site_stats', {
-    description: 'Read cookieless visit statistics for public sites: daily page views, unique visitors per day, 404s and top pages, referrers, countries, browsers, operating systems, devices and languages. Pass siteId for one site, or omit it for every active site. days defaults to 30 (1–365).',
+    description: 'Read cookieless visit statistics for public sites with statistics turned on: daily page views, unique visitors per day, 404s and top pages, referrers, countries, browsers, operating systems, devices and languages. Pass siteId for one site, or omit it for every active site. days defaults to 30 (1–365).',
     inputSchema: schemas.stats, annotations: readAnnotations,
   }, (input) => result(() => analytics.getStats(principal, input), 'Site statistics read.'))
   server.registerTool('delete_site', {

@@ -30,7 +30,6 @@ const envSchema = z.object({
   MAX_LOGIN_FAILURES_PER_MINUTE: z.coerce.number().int().min(1).max(100).default(5),
   MAX_LOGIN_ATTEMPTS_PER_MINUTE: z.coerce.number().int().min(1).max(10000).default(60),
   MAX_CONCURRENT_PASSWORD_VERIFICATIONS: z.coerce.number().int().min(1).max(8).default(2),
-  ANALYTICS_ENABLED: z.enum(['true', 'false']).default('false'),
   // The proxy header carrying the visitor address; X-Forwarded-For uses its last, proxy-appended entry.
   CLIENT_IP_HEADER: z.string().regex(/^[A-Za-z0-9-]{1,64}$/).default('x-forwarded-for'),
   GEOIP_DATABASE_PATH: z.string().min(1).optional(),
@@ -80,7 +79,6 @@ export function parseConfig(input: Record<string, string | undefined>) {
     adminPasswordHash: env.ADMIN_PASSWORD_HASH,
     port: env.PORT,
     analytics: {
-      enabled: env.ANALYTICS_ENABLED === 'true',
       clientIpHeader: env.CLIENT_IP_HEADER.toLowerCase(),
       geoipDatabasePath: env.GEOIP_DATABASE_PATH ? resolve(env.GEOIP_DATABASE_PATH) : null,
     },

@@ -39,7 +39,7 @@ describe('site tools through the official MCP HTTP transport', () => {
     const discovery = await rpc('tools/list')
     expect(discovery.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
       'create_site', 'delete_files', 'delete_site', 'get_site', 'get_site_stats', 'list_files', 'list_site_revisions', 'list_sites', 'read_file',
-      'restore_site_revision', 'set_site_expiration', 'set_site_visibility', 'write_files',
+      'restore_site_revision', 'set_site_analytics', 'set_site_expiration', 'set_site_visibility', 'write_files',
     ])
     expect(discovery.result.tools.find((tool: { name: string }) => tool.name === 'set_site_expiration').annotations)
       .toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true })
@@ -55,13 +55,16 @@ describe('site tools through the official MCP HTTP transport', () => {
   })
 
   it('reads site and installation statistics as a read-only tool', async () => {
-    const { call, rpc } = await fixture({ ANALYTICS_ENABLED: 'true' })
+    const { call, rpc } = await fixture()
     const tool = (await rpc('tools/list')).result.tools.find((entry: { name: string }) => entry.name === 'get_site_stats')
     expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false })
-    const created = (await call('create_site', { operationId: crypto.randomUUID(), name: 'MCP stats',
+    const created = (await call('create_site', { operationId: crypto.randomUUID(), name: 'MCP stats', analytics: true,
       files: [{ path: 'index.html', content: 'measured' }] })).structuredContent
+    expect(created.site.analytics).toBe(true)
+    const off = await call('set_site_analytics', { siteId: created.site.id, operationId: crypto.randomUUID(), expectedVersion: 1, analytics: false })
+    expect(off.structuredContent.site).toMatchObject({ analytics: false, version: 2 })
     expect((await call('get_site_stats', { siteId: created.site.id, days: 7 })).structuredContent)
-      .toMatchObject({ enabled: true, site: { id: created.site.id }, days: 7, totals: { pageviews: 0, visitors: 0, notFound: 0 } })
+      .toMatchObject({ collecting: false, site: { id: created.site.id }, days: 7, totals: { pageviews: 0, visitors: 0, notFound: 0 } })
     expect((await call('get_site_stats', {})).structuredContent).toMatchObject({ site: null, days: 30, sites: [] })
     expect((await call('get_site_stats', { days: 0 })).isError).toBe(true)
   })

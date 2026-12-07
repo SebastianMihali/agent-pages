@@ -1,6 +1,6 @@
 import { ChevronRight, Info } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, PointerEvent } from 'react'
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import type { DailyStats, Stats, StatsEntry } from '../../server/analytics'
 import { cn } from '../ui/cn'
 import { isUnauthorized, messageFrom, requestJson } from './api'
@@ -23,12 +23,12 @@ function displayName(names: Intl.DisplayNames, code: string) {
 }
 
 /**
- * Statistics for one site, or for every active site when `siteId` is omitted.
- * `visibility` explains why a private site has no new data.
+ * Statistics for one site, or for every active site when `site` is omitted.
+ * The site's state explains why it may have no new data; `controls` sit beside the heading.
  */
-export function StatsPanel({ siteId, visibility, onSelectSite, onUnauthorized, className }: {
-  siteId?: string
-  visibility?: 'public' | 'private'
+export function StatsPanel({ site, controls, onSelectSite, onUnauthorized, className }: {
+  site?: Readonly<{ id: string; version: number; visibility: 'public' | 'private'; analytics: boolean }>
+  controls?: ReactNode
   onSelectSite?: (siteId: string) => void
   onUnauthorized: () => void
   className?: string
@@ -38,6 +38,9 @@ export function StatsPanel({ siteId, visibility, onSelectSite, onUnauthorized, c
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const request = useRef(0)
+  const siteId = site?.id
+  // A new site version can change what is collected; reload with it.
+  const version = site?.version
 
   const load = useCallback(async () => {
     const current = ++request.current
@@ -54,7 +57,7 @@ export function StatsPanel({ siteId, visibility, onSelectSite, onUnauthorized, c
     } finally {
       if (current === request.current) setLoading(false)
     }
-  }, [days, onUnauthorized, siteId])
+  }, [days, onUnauthorized, siteId, version])
 
   useEffect(() => {
     void load()
@@ -70,6 +73,8 @@ export function StatsPanel({ siteId, visibility, onSelectSite, onUnauthorized, c
         <Heading id={`stats-heading-${siteId ?? 'all'}`} className="text-sm font-semibold text-slate-900">Statistics</Heading>
         <p className="mt-1 text-xs leading-5 text-slate-500">Cookieless visits to public sites. Visitors are counted once per day{installation ? ' and site' : ''}.</p>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+      {controls}
       <div role="group" aria-label="Statistics period" className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
         {periods.map((period) => <button key={period} type="button" aria-pressed={days === period} onClick={() => setDays(period)}
           className={cn('h-7 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300',
@@ -77,10 +82,13 @@ export function StatsPanel({ siteId, visibility, onSelectSite, onUnauthorized, c
           {period} days
         </button>)}
       </div>
+      </div>
     </div>
 
-    {stats && !stats.enabled && <Notice>Collection is turned off on this installation, so no new visits are counted. Set <code className="font-mono">ANALYTICS_ENABLED=true</code> to start.</Notice>}
-    {stats?.enabled && visibility === 'private' && <Notice>Visits are counted only while the site is public.</Notice>}
+    {stats && !stats.collecting && <Notice>{!site ? 'No site is counting visits. Turn statistics on in the detail of a public site.'
+      : !site.analytics ? 'Statistics are off for this site. Earlier statistics stay available.'
+      : site.visibility === 'private' ? 'Visits are counted only while the site is public.'
+      : 'This site is not counting visits.'}</Notice>}
     {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
 
     {!stats && loading ? <div aria-label="Loading statistics" className="mt-4 h-72 animate-pulse rounded-lg bg-slate-100" /> : stats && <div aria-busy={loading} className="mt-4">

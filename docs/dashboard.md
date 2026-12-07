@@ -12,7 +12,7 @@ Revision history in the site detail lets the owner inspect retained files and co
 
 ## Statistics
 
-Site detail has a **Statistics** section for the last 7, 30 or 90 days: page views, daily visitors and 404s, a daily chart with a table view, and the top pages, referrers, countries, browsers, operating systems, devices and languages. The Overview shows the same totals for every active site, ranks sites by page views and lists the top referrers and countries. Only public sites are measured, and only when the operator has enabled [statistics](operations.md#statistics).
+Site detail has a **Statistics** section for the last 7, 30 or 90 days: page views, daily visitors and 404s, a daily chart with a table view, and the top pages, referrers, countries, browsers, operating systems, devices and languages. The Overview shows the same totals for every active site, ranks sites by page views and lists the top referrers and countries. Statistics start off for each site: **Turn on statistics** beside the period picker starts counting, and turning them off keeps the history. Only public sites are measured; see [statistics](operations.md#statistics) for what is collected.
 
 ## Export and delete a site
 
