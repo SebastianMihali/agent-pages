@@ -103,8 +103,11 @@ test('the owner default applies to new sites and site expiration can be removed'
   await expect(metric).not.toContainText('Never')
 
   await page.getByRole('button', { name: 'Change expiration' }).click()
-  await page.getByLabel('Site expiration').selectOption('never')
-  await page.getByRole('button', { name: 'Save expiration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change expiration' })
+  await expect(dialog).toContainText(name)
+  await dialog.getByRole('radio', { name: /^Never/ }).check()
+  await dialog.getByRole('button', { name: 'Save expiration' }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(metric).toContainText('Never')
 })
 
@@ -128,7 +131,11 @@ test('the owner cancels then confirms site deletion and the remaining site stays
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Delete site', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Confirm site deletion' })).toContainText(name)
-  await page.getByRole('button', { name: 'Cancel deletion' }).click()
+  // The safe action has focus, so a stray Enter cannot delete; Escape returns focus to the trigger.
+  await expect(page.getByRole('button', { name: 'Cancel deletion' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Confirm site deletion' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Delete site', exact: true })).toBeFocused()
   expect((await page.request.get(`/api/sites/${site.id}`, { headers: bearer(key) })).status()).toBe(200)
   await page.getByRole('button', { name: 'Delete site', exact: true }).click()
   await page.getByRole('button', { name: 'Delete permanently' }).click()
