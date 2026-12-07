@@ -10,6 +10,7 @@ import { createSiteModule } from '../sites'
 import { createAccess } from '../access'
 import { createContentHandler } from '../content'
 import { createApiHandler } from '../api'
+import { createSettings } from '../settings'
 import { createAnalytics } from '.'
 import { clientAddress, primaryLanguage, referrerHost, skipReason, software } from './visitor'
 
@@ -68,10 +69,14 @@ describe('collection and reporting', () => {
       ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'a'.repeat(32)}$${'b'.repeat(64)}` })
     let clock = Date.parse('2026-12-07T10:00:00Z')
     const auth = createAuth(db, config)
-    const sites = await createSiteModule(config, db, { now: () => new Date(clock) })
-    const analytics = await createAnalytics(config, db, sites, { now: () => clock, countryOf: (address) => address.startsWith('203.') ? 'IT' : null })
-    cleanup.push(async () => { analytics.close(); await sites.close(); db.close(); await rm(directory, { recursive: true, force: true }) })
+    const settings = createSettings(db)
     const principal = { ownerId: auth.ownerId }
+    // Collection needs a privacy policy that tells visitors about it.
+    settings.update(principal, { privacyPolicy: { kind: 'external', url: 'https://example.com/privacy' } })
+    const sites = await createSiteModule(config, db, { now: () => new Date(clock), settings })
+    const analytics = await createAnalytics(config, db, sites, { now: () => clock, ownerSettings: settings,
+      countryOf: (address) => address.startsWith('203.') ? 'IT' : null })
+    cleanup.push(async () => { analytics.close(); await sites.close(); db.close(); await rm(directory, { recursive: true, force: true }) })
     const content = createContentHandler(config, sites, createAccess(db, auth, sites), analytics)
     async function publicSite(name: string, visibility: 'public' | 'private' = 'public', analytics = true) {
       const { site } = await sites.createSite(principal, { operationId: randomUUID(), name, analytics, files: [
@@ -86,7 +91,7 @@ describe('collection and reporting', () => {
       await response.body?.cancel()
       return response.status
     }
-    return { db, config, auth, sites, analytics, principal, publicSite, visit, advance: (ms: number) => { clock += ms } }
+    return { db, config, auth, settings, sites, analytics, principal, publicSite, visit, advance: (ms: number) => { clock += ms } }
   }
 
   it('counts page views, daily visitors, not-found pages and top values of public sites', async () => {
@@ -146,6 +151,18 @@ describe('collection and reporting', () => {
     expect(await analytics.getStats(principal, { siteId: measured.id })).toMatchObject({ collecting: false, totals: { pageviews: 1 } })
   })
 
+  it('stops counting while the owner has no privacy policy', async () => {
+    const { settings, analytics, principal, publicSite, visit } = await setup()
+    const site = await publicSite('Policy')
+    settings.update(principal, { privacyPolicy: null })
+    await visit(site, '/')
+    expect(await analytics.getStats(principal, { siteId: site.id })).toMatchObject({ collecting: false, totals: { pageviews: 0 } })
+    expect(await analytics.getStats(principal, {})).toMatchObject({ collecting: false })
+    settings.update(principal, { privacyPolicy: { kind: 'external', url: 'https://example.com/privacy' } })
+    await visit(site, '/')
+    expect(await analytics.getStats(principal, { siteId: site.id })).toMatchObject({ collecting: true, totals: { pageviews: 1 } })
+  })
+
   it('defaults new sites to statistics off and replays analytics changes', async () => {
     const { sites, principal } = await setup()
     const { site } = await sites.createSite(principal, { operationId: randomUUID(), name: 'Default', files: [{ path: 'index.html', content: 'x' }] })
@@ -183,7 +200,7 @@ describe('collection and reporting', () => {
     analytics.close()
     const restarted = await createAnalytics(config, db, sites, { now: () => Date.parse('2026-12-07T18:00:00Z') })
     try {
-      restarted.record(new Request(`${site.url}/`, { headers: { ...navigation, 'x-forwarded-for': '203.0.113.7' } }), { site: { id: site.id, visibility: 'public', analytics: true }, path: '/', notFound: false })
+      restarted.record(new Request(`${site.url}/`, { headers: { ...navigation, 'x-forwarded-for': '203.0.113.7' } }), { site: { id: site.id, ownerId: principal.ownerId, visibility: 'public', analytics: true }, path: '/', notFound: false })
       expect((await restarted.getStats(principal, { siteId: site.id, days: 1 })).totals).toMatchObject({ pageviews: 2, visitors: 1 })
     } finally { restarted.close() }
   })

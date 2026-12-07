@@ -5,6 +5,8 @@ import { logFailure } from '../errors'
 export type CountryLookup = (address: string) => string | null
 
 const unavailable: CountryLookup = () => null
+/** Whether a lookup can name countries, so the dashboard can say why they are missing. */
+export const canLocate = (lookup: CountryLookup) => lookup !== unavailable
 
 /**
  * Open a MaxMind-format country database such as DB-IP Lite. Without one, every visitor's

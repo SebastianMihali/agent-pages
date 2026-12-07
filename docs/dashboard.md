@@ -1,6 +1,6 @@
 # Owner dashboard
 
-The dashboard is where the owner reviews what agents publish, edits files, restores earlier revisions, and controls visibility, expiration, export and deletion. The [README visual tour](../README.md#visual-tour) shows its main screens.
+The dashboard is where the owner reviews what agents publish, edits files, restores earlier revisions, reads statistics, and controls visibility, expiration, export, deletion and owner settings. The [README visual tour](../README.md#visual-tour) shows its main screens.
 
 ## Workspace, editor and revision history
 
@@ -12,7 +12,17 @@ Revision history in the site detail lets the owner inspect retained files and co
 
 ## Statistics
 
-Site detail has a **Statistics** section for the last 7, 30 or 90 days: page views, daily visitors and 404s, a daily chart with a table view, and the top pages, referrers, countries, browsers, operating systems, devices and languages. The Overview shows the same totals for every active site, ranks sites by page views and lists the top referrers and countries. Statistics start off for each site: **Turn on statistics** beside the period picker starts counting, and turning them off keeps the history. Only public sites are measured; see [statistics](operations.md#statistics) for what is collected.
+Site detail has a **Statistics** section for the last 7, 30 or 90 days: page views, daily visitors and 404s, a daily chart with a table view, and the top pages, referrers, countries, browsers, operating systems, devices and languages. The Overview shows the same totals for every active site, ranks sites by page views and lists the top referrers and countries. Statistics start off for each site unless the default in Settings turns them on: **Turn on statistics** beside the period picker starts counting, and turning them off keeps the history. The button stays disabled until a privacy policy is configured. Only public sites are measured; see [statistics](operations.md#statistics) for what is collected.
+
+## Settings
+
+**Settings** holds what applies to every site:
+
+- **Site defaults**: the expiration of new sites (1, 7 or 30 days, or never; agents can still choose another) and whether new sites start with statistics on, which needs a privacy policy.
+- **Privacy policy**: none, generated from your details, or a link to your own page. **Preview** opens the saved policy as visitors see it on a site with statistics on. See [privacy policy](operations.md#privacy-policy).
+- **Statistics**: what is kept and never stored, and whether a country database is installed.
+
+When a policy is configured, the detail of a public site whose `index.html` does not link to `/_agent/privacy` shows the footer to add. Agents receive the same requirement from Agent Pages, so asking them to fix it is usually enough. API keys stay on their own page.
 
 ## Export and delete a site
 

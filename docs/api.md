@@ -35,6 +35,7 @@ The API is currently unversioned under `/api`. Clients should use the documented
 | `GET` | `/api/sites/:siteId/export` | None | ZIP of the current revision |
 | `GET` | `/api/sites/:siteId/stats?days=` | `days` 1–365, default 30 | Site statistics |
 | `GET` | `/api/stats?days=` | `days` 1–365, default 30 | Statistics for every active site |
+| `GET` | `/api/publishing-requirements` | None | [Publishing requirements](#publishing-requirements) |
 | `DELETE` | `/api/sites/:siteId` | Delete body | Delete receipt |
 
 Mutation routes reject query parameters. Duplicate query keys and caller-supplied identity fields are rejected. Cursors are opaque and scoped to the owner and resource; send them back unchanged. When paging files, keep using the response's `revisionId` so every page comes from one immutable revision.
@@ -235,6 +236,7 @@ The server counts visits to **public** sites that have statistics turned on, wit
 ```json
 {
   "collecting": true,
+  "privacyPolicy": true,
   "site": { "id": "0123456789abcdef0123456789abcdef", "name": "Product preview" },
   "days": 7,
   "from": "2026-12-01",
@@ -253,7 +255,31 @@ The server counts visits to **public** sites that have statistics turned on, wit
 
 `daily` has one entry per day in the range, including days without visits; it is shortened here. A page view is a successful top-level navigation to an HTML file; `notFound` counts navigations that returned 404. A visitor is counted at most once per site and UTC day, so `totals.visitors` is the sum of daily visitors, not the number of distinct people over the range, and the installation total adds up visitors per site. `top` lists at most 10 values per dimension, ordered by visitors: `page` is the requested path without its query string, `referrer` the referring host without `www.`, `country` an ISO 3166-1 alpha-2 code, `browser` and `os` family names without versions, `device` one of `desktop`, `mobile`, `tablet` or `tv`, and `language` the visitor's preferred primary language subtag. Values beyond 100 per site, day and dimension are grouped as `(other)`. For `/api/stats`, `site` is `null` and `sites` lists up to 50 sites with visits, busiest first, as `{ "siteId", "name", "pageviews", "visitors" }`.
 
-`collecting` says whether new visits are being counted: for one site, it is public, live and has statistics on; for `/api/stats`, at least one site is. Turning statistics off or making a site private stops counting and keeps the statistics stored earlier. The same reports are available as MCP `get_site_stats`, with an optional `siteId`, and the switch as MCP `set_site_analytics`.
+`collecting` says whether new visits are being counted: the owner has a privacy policy (`privacyPolicy: true`) and, for one site, it is public, live and has statistics on; for `/api/stats`, at least one such site exists. Turning statistics on without a privacy policy fails with `PRIVACY_POLICY_REQUIRED`; the owner configures the policy in the dashboard **Settings**. Removing the policy later stops counting on every site without changing their switches. Turning statistics off or making a site private stops counting and keeps the statistics stored earlier. The same reports are available as MCP `get_site_stats`, with an optional `siteId`, and the switch as MCP `set_site_analytics`.
+
+## Publishing requirements
+
+The owner can require every public site to link to their privacy policy. Read the current requirements before creating or updating a site:
+
+```sh
+curl --fail-with-body https://app.example.com/api/publishing-requirements \
+  -H "Authorization: Bearer $AGENT_PAGES_API_KEY"
+```
+
+```json
+{
+  "privacyPolicy": {
+    "path": "/_agent/privacy",
+    "appliesTo": "public sites",
+    "footer": "<footer><a href=\"/_agent/privacy\">Privacy</a></footer>",
+    "instructions": "Every public site must link to the owner's privacy policy at /_agent/privacy. …"
+  }
+}
+```
+
+`privacyPolicy` is `null` while the owner has not configured a policy; public sites then need no link. Otherwise Agent Pages serves the policy at `/_agent/privacy` on every site's own origin, so the same relative link works everywhere. Add `footer` to the root `index.html`, or a link with the same `href` to the site's existing footer, and to its other pages. Do not create a file at that path: `_agent` is reserved.
+
+Create, write, delete-files, restore and visibility responses add `"warnings": ["privacy_link_missing"]` when the site is public, a policy is configured and the root `index.html` of the active revision has no link to `/_agent/privacy`, relative or absolute to the site. The field is absent when there is nothing to report. The warning never blocks the change; fix it with another write. The same requirements are available as MCP `get_publishing_requirements` and in the MCP server instructions.
 
 ## Concurrency and idempotency
 
@@ -288,7 +314,7 @@ Errors are JSON and include a correlation ID:
 | `400` | `INVALID_INPUT`, `INVALID_PATH` |
 | `401` | `UNAUTHENTICATED` |
 | `404` | `NOT_FOUND` |
-| `409` | `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `REVISION_UNAVAILABLE`, `QUOTA_EXCEEDED` |
+| `409` | `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `REVISION_UNAVAILABLE`, `QUOTA_EXCEEDED`, `PRIVACY_POLICY_REQUIRED` |
 | `410` | `SITE_EXPIRED` |
 | `413` | `PAYLOAD_TOO_LARGE` |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` |

@@ -15,7 +15,7 @@ import type {
   CreateResult, DeleteResult, FileInput, FileMutationResult, ManifestEntry, RevisionLease,
   SiteModule, SiteModuleOptions, SiteMutationResult, SiteView, SiteOverview,
 } from '.'
-import { allowedDefaultExpiresInSeconds, initialDefaultExpiresInSeconds } from './expiration'
+import { createSettings } from '../settings'
 import { streamZip } from './zip-export'
 import { sitePathProblem } from '../../shared/site-file'
 
@@ -120,8 +120,6 @@ function migrate(sql: AppDatabase['sql']) {
       PRIMARY KEY(owner_id,operation_id));
     CREATE INDEX IF NOT EXISTS site_operation_receipts_expiry ON site_operation_receipts(expires_at_ms);
     INSERT OR IGNORE INTO __migrations(name) VALUES ('0003_site_publication');
-    CREATE TABLE IF NOT EXISTS owner_settings (owner_id TEXT PRIMARY KEY, default_expires_in_seconds INTEGER, updated_at_ms INTEGER NOT NULL);
-    INSERT OR IGNORE INTO __migrations(name) VALUES ('0004_owner_settings');
   `)
   sql.transaction(() => {
     if (sql.prepare('SELECT 1 FROM __migrations WHERE name=?').get('0005_revision_history')) return
@@ -193,6 +191,8 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
   const locks = new Map<string, LockEntry>()
   const operationLocks = new Map<string, LockEntry>()
   const revisionGate = new Mutex()
+  // Settings are plain rows in the same database, so a separate instance reads the same values.
+  const settings = options.settings ?? createSettings(database, { now: options.now })
   const quotaGate = new Mutex()
   const shutdown = new AbortController()
   const leases = new Map<string, number>()
@@ -482,20 +482,9 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       })
   }
 
-  const ownerSettings = (ownerId: string) => {
-    const row = sql.prepare('SELECT default_expires_in_seconds AS defaultExpiresInSeconds FROM owner_settings WHERE owner_id=?')
-      .get(ownerId) as { defaultExpiresInSeconds: number | null } | undefined
-    return row ?? { defaultExpiresInSeconds: initialDefaultExpiresInSeconds }
-  }
-  const getOwnerSettings: SiteModule['getOwnerSettings'] = async (principal) => ownerSettings(principal.ownerId)
-  const setOwnerSettings: SiteModule['setOwnerSettings'] = async (principal, settings) => {
-    if (!allowedDefaultExpiresInSeconds.has(settings.defaultExpiresInSeconds)) {
-      throw new DomainError('INVALID_INPUT', 'Default expiration must be 86400, 604800, 2592000 seconds or null')
-    }
-    await revisionGate.run(async () => sql.prepare(`INSERT INTO owner_settings(owner_id,default_expires_in_seconds,updated_at_ms) VALUES (?,?,?)
-      ON CONFLICT(owner_id) DO UPDATE SET default_expires_in_seconds=excluded.default_expires_in_seconds,updated_at_ms=excluded.updated_at_ms`)
-      .run(principal.ownerId, settings.defaultExpiresInSeconds, now()))
-    return { defaultExpiresInSeconds: settings.defaultExpiresInSeconds }
+  // Statistics need a privacy policy that tells visitors about them.
+  const requirePrivacyPolicy = (ownerId: string) => {
+    if (!settings.get(ownerId).privacyPolicy) throw new DomainError('PRIVACY_POLICY_REQUIRED', 'Configure a privacy policy in Settings before turning statistics on')
   }
 
   const createSite: SiteModule['createSite'] = (principal, command) => mutation(principal, command.operationId, undefined, async () => {
@@ -510,6 +499,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     const expires = requestedExpires === undefined ? 'default' : requestedExpires
     if (command.analytics !== undefined && typeof command.analytics !== 'boolean') throw new DomainError('INVALID_INPUT', 'Analytics must be true or false')
     const analytics = command.analytics ?? 'default'
+    if (command.analytics) requirePrivacyPolicy(principal.ownerId)
     const immediateEntries = textManifestEntries(command.files)
     if (immediateEntries) {
       const immediateFingerprint = stableFingerprint({ kind: 'create', name, expires, analytics, files: digestPairs(immediateEntries) })
@@ -538,9 +528,11 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       try {
         await revisionGate.run(async () => sql.transaction(() => {
           const timestamp = now()
-          // The owner default is resolved in the transaction that commits the site.
-          const lifetime = requestedExpires === undefined ? ownerSettings(principal.ownerId).defaultExpiresInSeconds : requestedExpires
-          const measured = command.analytics ?? false
+          // Owner defaults are resolved in the transaction that commits the site.
+          const defaults = settings.get(principal.ownerId)
+          const lifetime = requestedExpires === undefined ? defaults.defaultExpiresInSeconds : requestedExpires
+          if (command.analytics) requirePrivacyPolicy(principal.ownerId)
+          const measured = command.analytics ?? defaults.defaultAnalytics
           const row: SiteRow = { id: siteId, owner_id: principal.ownerId, name, visibility: 'private', visibility_generation: 1, version: 1,
             active_revision_id: revisionId, lifecycle: 'active', created_at_ms: timestamp, updated_at_ms: timestamp,
             expires_at_ms: lifetime === null ? null : timestamp + lifetime * 1000, deletion_reason: null, size_bytes: total, file_count: sorted.length,
@@ -723,6 +715,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     const row = siteRow(principal.ownerId, command.siteId)
     if (row.version !== command.expectedVersion) throw new DomainError('VERSION_CONFLICT', 'Site version does not match', { currentVersion: row.version })
     const timestamp = now(); const value = command.analytics ? 1 : 0; const changed = row.analytics !== value
+    if (changed && command.analytics) requirePrivacyPolicy(principal.ownerId)
     const updated = { ...row, analytics: value as 0 | 1, version: changed ? row.version + 1 : row.version, updated_at_ms: changed ? timestamp : row.updated_at_ms }
     const result: SiteMutationResult = { site: view(updated), operationId: command.operationId, operationExpiresAt: iso(timestamp + receiptLifetimeMs) }
     await revisionGate.run(async () => sql.transaction(() => {
@@ -1008,7 +1001,6 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
         return { revisionId: lease.revisionId, body: streamZip(lease, signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal, finish) }
       } catch (error) { finish(); throw error }
     },
-    getOwnerSettings, setOwnerSettings,
     createSite,
     async listSites(principal, query = {}) {
       const requestedLimit = query.limit ?? 50

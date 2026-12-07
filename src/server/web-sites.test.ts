@@ -11,6 +11,8 @@ import { openDatabase } from './db'
 import { createSiteModule, type SiteModuleOptions, type SiteView } from './sites'
 import { createSitesWebHandler } from './web-sites'
 import { createAnalytics } from './analytics'
+import { createSettings } from './settings'
+import { createPrivacy } from './privacy'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
@@ -22,14 +24,15 @@ async function fixture(overrides: Record<string, string> = {}, options: SiteModu
     ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: await hashPassword('test-only-password-123'), MIN_FREE_DISK_MB: '1', ...overrides })
   const db = openDatabase(dataDir)
   const auth = createAuth(db, config)
-  const sites = await createSiteModule(config, db, options)
+  const settings = createSettings(db)
+  const sites = await createSiteModule(config, db, { settings, ...options })
   const access = createAccess(db, auth, sites)
   const challenge = auth.createLoginChallenge()
   const login = await auth.login({ username: 'owner', password: 'test-only-password-123', challengeToken: challenge.token,
     csrfToken: challenge.csrfToken, ip: 'installation' })
   const cookie = `__Host-agp-session=${login.token}`
-  const analytics = await createAnalytics(config, db, sites)
-  const handle = createSitesWebHandler(config, auth, sites, access, analytics)
+  const analytics = await createAnalytics(config, db, sites, { ownerSettings: settings })
+  const handle = createSitesWebHandler(config, auth, sites, access, { settings, privacy: createPrivacy(settings, sites) }, analytics)
   const send = async (path: string, method = 'GET', body?: unknown) => {
     const response = await handle(new Request(`${config.appOrigin}${path}`, { method, headers: {
       cookie, ...(method === 'GET' ? {} : { origin: config.appOrigin }), ...(body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -37,7 +40,7 @@ async function fixture(overrides: Record<string, string> = {}, options: SiteModu
     if (!response) throw new Error('Expected a web response')
     return response
   }
-  return { auth, csrfToken: login.session.csrfToken, db, send, sites, handle, config, cookie }
+  return { auth, csrfToken: login.session.csrfToken, db, send, settings, sites, handle, config, cookie }
 }
 
 describe('owner site web operations', () => {
@@ -59,7 +62,8 @@ describe('owner site web operations', () => {
   })
 
   it('turns statistics on and off with a session and CSRF, and rejects stale versions', async () => {
-    const { auth, csrfToken, send, sites, handle, config } = await fixture()
+    const { auth, csrfToken, send, settings, sites, handle, config } = await fixture()
+    settings.update({ ownerId: auth.ownerId }, { privacyPolicy: { kind: 'external', url: 'https://example.com/privacy' } })
     const { site } = await sites.createSite({ ownerId: auth.ownerId }, { operationId: crypto.randomUUID(), name: 'Toggle',
       files: [{ path: 'index.html', content: 'measured' }] })
     const path = `/web/sites/${site.id}/analytics`
@@ -182,14 +186,20 @@ describe('owner site web operations', () => {
 
   it('gets and sets default expiration and changes a site expiration', async () => {
     const { auth, csrfToken, db, send, sites } = await fixture()
-    expect(await (await send('/web/settings')).json()).toEqual({ defaultExpiresInSeconds: 604_800,
+    expect(await (await send('/web/settings')).json()).toEqual({ defaultExpiresInSeconds: 604_800, defaultAnalytics: false,
+      privacyPolicy: null, privacyPolicyUpdatedAt: null, countries: false,
       limits: { maxFileBytes: 20 * 1024 * 1024, maxBatchFiles: 100, maxMultipartBodyBytes: 25 * 1024 * 1024,
         maxFilesPerSite: 500, maxSiteBytes: 50 * 1024 * 1024 } })
     const settings = await send('/web/settings', 'POST', { csrfToken, defaultExpiresInSeconds: 86_400 })
     expect(settings.status).toBe(200)
-    expect(await settings.json()).toEqual({ defaultExpiresInSeconds: 86_400 })
+    expect(await settings.json()).toMatchObject({ defaultExpiresInSeconds: 86_400, privacyPolicy: null })
+    expect((await send('/web/settings', 'POST', { csrfToken: 'wrong', defaultExpiresInSeconds: null })).status).toBe(401)
     expect((await send('/web/settings', 'POST', { csrfToken, defaultExpiresInSeconds: 60 })).status).toBe(400)
     expect((await send('/web/settings', 'POST', { csrfToken, defaultExpiresInSeconds: null, unexpected: true })).status).toBe(400)
+    expect((await send('/web/settings', 'POST', { csrfToken, defaultAnalytics: true })).status).toBe(409)
+    const policy = { kind: 'generated', controller: 'Example', address: 'Via Roma 1', email: 'privacy@example.com', taxId: null, dpo: null, notes: null }
+    expect(await (await send('/web/settings', 'POST', { csrfToken, privacyPolicy: policy, defaultAnalytics: true })).json())
+      .toMatchObject({ defaultExpiresInSeconds: 86_400, defaultAnalytics: true, privacyPolicy: policy })
 
     const created = await sites.createSite({ ownerId: auth.ownerId }, {
       operationId: crypto.randomUUID(), name: 'Web expiration', expiresInSeconds: null, files: [{ path: 'index.html', content: 'live' }],

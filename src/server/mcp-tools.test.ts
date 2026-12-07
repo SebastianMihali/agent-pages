@@ -10,6 +10,8 @@ import { createMcpHandler } from './mcp'
 import { registerSiteTools } from './mcp-tools'
 import { createSiteModule } from './sites'
 import { createAnalytics } from './analytics'
+import { createSettings } from './settings'
+import { agentInstructions, createPrivacy } from './privacy'
 
 const dispose: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of dispose.splice(0)) await close() })
@@ -20,17 +22,21 @@ async function fixture(overrides: Record<string, string> = {}) {
     ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'aa'.repeat(16)}$${'bb'.repeat(32)}`, MIN_FREE_DISK_MB: '1', ...overrides })
   const db = openDatabase(dataDir)
   const auth = createAuth(db, config)
-  const sites = await createSiteModule(config, db)
-  const analytics = await createAnalytics(config, db, sites)
+  const settings = createSettings(db)
+  const sites = await createSiteModule(config, db, { settings })
+  const analytics = await createAnalytics(config, db, sites, { ownerSettings: settings })
+  const privacy = createPrivacy(settings, sites)
   dispose.push(async () => { analytics.close(); await sites.close(); db.close(); await rm(dataDir, { recursive: true, force: true }) })
   const key = auth.createKey({ ownerId: auth.ownerId }, 'Fixture').key
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
-  const handle = createMcpHandler(config, { authenticate: auth.readBearer, register: (server, principal) => registerSiteTools(server, principal, sites, config, analytics) })
+  const handle = createMcpHandler(config, { authenticate: auth.readBearer,
+    register: (server, principal) => registerSiteTools(server, principal, sites, config, analytics, privacy),
+    instructions: (principal) => agentInstructions(privacy.requirements(principal.ownerId)) })
   const rpc = async (method: string, params?: unknown) => (await handle(new Request(`${config.appOrigin}/mcp`, {
     method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   }))).json()
   const call = async (name: string, args: unknown) => (await rpc('tools/call', { name, arguments: args })).result
-  return { config, auth, sites, headers, api: createApiHandler(config, auth, sites, analytics), rpc, call }
+  return { config, auth, settings, sites, headers, api: createApiHandler(config, auth, sites, analytics, privacy), rpc, call }
 }
 
 describe('site tools through the official MCP HTTP transport', () => {
@@ -38,7 +44,7 @@ describe('site tools through the official MCP HTTP transport', () => {
     const { config, headers, api, rpc, call } = await fixture()
     const discovery = await rpc('tools/list')
     expect(discovery.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
-      'create_site', 'delete_files', 'delete_site', 'get_site', 'get_site_stats', 'list_files', 'list_site_revisions', 'list_sites', 'read_file',
+      'create_site', 'delete_files', 'delete_site', 'get_publishing_requirements', 'get_site', 'get_site_stats', 'list_files', 'list_site_revisions', 'list_sites', 'read_file',
       'restore_site_revision', 'set_site_analytics', 'set_site_expiration', 'set_site_visibility', 'write_files',
     ])
     expect(discovery.result.tools.find((tool: { name: string }) => tool.name === 'set_site_expiration').annotations)
@@ -54,8 +60,33 @@ describe('site tools through the official MCP HTTP transport', () => {
       .toMatchObject({ path: 'index.html', content: 'private text', sizeBytes: 12 })
   })
 
+  it('tells agents the privacy link requirement and warns about public sites that miss it', async () => {
+    const { auth, settings, call, rpc } = await fixture()
+    const initialize = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }
+    expect((await rpc('initialize', initialize)).result.instructions).toContain('has not configured a privacy policy')
+    expect((await call('get_publishing_requirements', {})).structuredContent).toEqual({ privacyPolicy: null })
+
+    settings.update({ ownerId: auth.ownerId }, { privacyPolicy: { kind: 'external', url: 'https://example.com/privacy' } })
+    expect((await rpc('initialize', initialize)).result.instructions).toContain('<footer><a href="/_agent/privacy">Privacy</a></footer>')
+    const requirements = (await call('get_publishing_requirements', {})).structuredContent
+    expect(requirements.privacyPolicy).toMatchObject({ path: '/_agent/privacy', appliesTo: 'public sites',
+      footer: '<footer><a href="/_agent/privacy">Privacy</a></footer>' })
+
+    const created = (await call('create_site', { operationId: crypto.randomUUID(), name: 'Footer',
+      files: [{ path: 'index.html', content: '<h1>No footer</h1>' }] })).structuredContent
+    expect(created.warnings).toBeUndefined()
+    const published = await call('set_site_visibility', { siteId: created.site.id, operationId: crypto.randomUUID(), expectedVersion: 1, visibility: 'public' })
+    expect(published.structuredContent.warnings).toEqual(['privacy_link_missing'])
+    expect(published.content[0].text).toContain('get_publishing_requirements')
+    const fixed = await call('write_files', { siteId: created.site.id, operationId: crypto.randomUUID(), expectedVersion: 2,
+      files: [{ path: 'index.html', content: `<h1>Footer</h1>${requirements.privacyPolicy.footer}` }] })
+    expect(fixed.structuredContent.warnings).toBeUndefined()
+    expect(fixed.content[0].text).toBe('Site files written.')
+  })
+
   it('reads site and installation statistics as a read-only tool', async () => {
-    const { call, rpc } = await fixture()
+    const { auth, settings, call, rpc } = await fixture()
+    settings.update({ ownerId: auth.ownerId }, { privacyPolicy: { kind: 'external', url: 'https://example.com/privacy' } })
     const tool = (await rpc('tools/list')).result.tools.find((entry: { name: string }) => entry.name === 'get_site_stats')
     expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false })
     const created = (await call('create_site', { operationId: crypto.randomUUID(), name: 'MCP stats', analytics: true,

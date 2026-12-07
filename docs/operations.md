@@ -69,7 +69,7 @@ Changing the configured username or password hash requires a restart. Startup pr
 
 ## Statistics
 
-Agent Pages can count visits to public sites itself, without cookies, tracking scripts or third parties. Statistics are turned on per site, from the site detail in the dashboard, the API or MCP; new sites start with them off. Read the rest of this section before turning them on: the operator is responsible for the privacy notice.
+Agent Pages can count visits to public sites itself, without cookies, tracking scripts or third parties. Statistics are turned on per site, from the site detail in the dashboard, the API or MCP; new sites start with them off unless the owner changes the default in **Settings**. They require a [privacy policy](#privacy-policy), and nothing is counted while none is configured. Read the rest of this section before turning them on.
 
 What is counted:
 
@@ -83,11 +83,18 @@ The visitor's address comes from `CLIENT_IP_HEADER`, default `x-forwarded-for`. 
 
 The country comes from the free [DB-IP](https://db-ip.com) Lite country database (CC BY 4.0), which the image downloads during every build and reads from `GEOIP_DATABASE_PATH`. Rebuild the image to refresh it; DB-IP publishes a new edition monthly. Outside Docker, run `pnpm geoip:download` and set `GEOIP_DATABASE_PATH=./.data/geoip/dbip-country-lite.mmdb`. Without the file, countries are unknown and everything else still works. The dashboard credits DB-IP as the license requires.
 
-The design follows the [CNIL conditions for consent-exempt audience measurement](https://www.cnil.fr/fr/cookies-et-autres-traceurs/regles/cookies-solutions-pour-les-outils-de-mesure-daudience), so it is intended to need no cookie banner: one site's audience only, no cookies or device storage, an identifier limited to one site and one day, no cross-site tracking, aggregated results, minimized headers, no campaign parameters and an opt-out. Small counts are not rounded, because only the owner sees them. Other authorities, including the Italian Garante, have not published equivalent guidance for identifiers that are not cookies. While the daily salt exists the hashes are personal data under the GDPR, so publish a privacy notice on each public site, for example:
+The design follows the [CNIL conditions for consent-exempt audience measurement](https://www.cnil.fr/fr/cookies-et-autres-traceurs/regles/cookies-solutions-pour-les-outils-de-mesure-daudience), so it is intended to need no cookie banner: one site's audience only, no cookies or device storage, an identifier limited to one site and one day, no cross-site tracking, aggregated results, minimized headers, no campaign parameters and an opt-out. Small counts are not rounded, because only the owner sees them. Other authorities, including the Italian Garante, have not published equivalent guidance for identifiers that are not cookies. While the daily salt exists the hashes are personal data under the GDPR, so visitors must be told about them: that is what the privacy policy is for.
 
-> **Visit statistics.** To count visits to this site, its host processes your IP address and browser identification in memory, together with a random key that changes daily, to recognize repeat visits on the same day. Your IP address is not stored, no cookies are set and you are not tracked across days or other sites. Only aggregated daily counts are kept: pages, referring site, country, browser, operating system, device type and language. They are kept for up to 25 months. The legal basis is our legitimate interest in understanding how this site is used (Art. 6(1)(f) GDPR). You can object by enabling Do Not Track or Global Privacy Control in your browser; such visits are not counted. Contact: <controller and contact details>.
+This is not legal advice. Guidance differs between authorities and changes; check the requirements that apply to your sites. A privacy policy is one of the transparency duties; a legitimate-interest assessment and a record of processing may also apply to you.
 
-This is not legal advice. Guidance differs between authorities and changes; check the requirements that apply to your sites.
+### Privacy policy
+
+The owner configures one privacy policy for all sites in the dashboard **Settings**. Agent Pages serves it at `/_agent/privacy` on each site's own origin, and tells agents (through MCP instructions, `get_publishing_requirements` and `privacy_link_missing` warnings) to link it from every public site with `<footer><a href="/_agent/privacy">Privacy</a></footer>`. The dashboard flags public sites whose `index.html` lacks the link.
+
+- **Generated**: the owner enters the controller name, address and contact email, and optionally a VAT or tax ID, a data protection officer and additional Markdown, for example about the hosting provider, proxy logs or embedded services. The page explains what visiting a site processes, cookies and visitors' rights, and adds a statistics section on sites that count visits. It is served in Italian to browsers that prefer Italian and in English otherwise, with a link to switch (`?lang=it` or `?lang=en`). Its "last updated" date changes when the policy does.
+- **External**: `/_agent/privacy` redirects to an https URL the owner publishes elsewhere. That policy must describe statistics if any site counts visits.
+
+Until a policy is configured, `/_agent/privacy` returns 404 and public sites need no link. Removing the policy stops statistics on every site and breaks existing links, so the dashboard asks for confirmation. Private sites serve the page only to their owner.
 
 ## Container build and launch
 

@@ -1,6 +1,7 @@
 import type { AppConfig } from '../config'
 import type { AppDatabase } from '../db'
 import type { Principal } from '../errors'
+import type { Settings } from '../settings'
 
 export type Visibility = 'private' | 'public'
 
@@ -78,8 +79,6 @@ export type MutationReceipt = Readonly<{
   operationExpiresAt: string
 }>
 
-export type OwnerSettings = Readonly<{ defaultExpiresInSeconds: number | null }>
-
 export type CreateResult = MutationReceipt & Readonly<{ site: SiteView }>
 export type FileMutationResult = MutationReceipt & Readonly<{
   site: SiteView
@@ -131,8 +130,6 @@ export interface SiteModule {
     revisionId: string
     body: ReadableStream<Uint8Array>
   }>>
-  getOwnerSettings(principal: Principal): Promise<OwnerSettings>
-  setOwnerSettings(principal: Principal, settings: OwnerSettings): Promise<OwnerSettings>
   createSite(principal: Principal, command: Readonly<{
     operationId: string
     name: string
@@ -210,6 +207,8 @@ export interface SiteModule {
 export type SiteModuleFaultPoint = 'before-revision-file-copy' | 'after-stage' | 'after-finalize' | 'after-commit' | 'after-list-lease' | 'before-restore-commit'
 export type SiteModuleOptions = Readonly<{
   now?: () => Date
+  /** Owner defaults for new sites; read from the same database when omitted. */
+  settings?: Settings
   fault?: (point: SiteModuleFaultPoint) => void | Promise<void>
 }>
 

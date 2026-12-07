@@ -90,9 +90,12 @@ test('the owner default applies to new sites and site expiration can be removed'
   console.log(`browser=${browser.browserType().name()} version=${browser.version()}`)
   await signIn(page)
   const key = await issueKey(page, `Expiration ${browser.browserType().name()} ${Date.now()}`)
-  await page.getByRole('button', { name: 'Sites' }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const saved = page.waitForResponse((response) => response.url().endsWith('/web/settings') && response.request().method() === 'POST')
   await page.getByLabel('New sites expire after').selectOption('86400')
+  expect((await saved).status()).toBe(200)
   await expect(page.getByLabel('New sites expire after')).toHaveValue('86400')
+  await page.getByRole('button', { name: 'Sites' }).click()
 
   const name = `One day ${browser.browserType().name()} ${Date.now()}`
   const created = await createSite(page.request, key, name, [{ path: 'index.html', content: 'short-lived' }])
