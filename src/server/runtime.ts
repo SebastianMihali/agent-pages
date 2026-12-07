@@ -5,6 +5,8 @@ import { createAuth } from './auth'
 import { createSiteModule } from './sites'
 import { createAccess } from './access'
 import { createAnalytics } from './analytics'
+import { createSettings } from './settings'
+import { createPrivacy } from './privacy'
 import { createAdmission } from './admission'
 import { logFailure } from './errors'
 
@@ -20,9 +22,11 @@ async function initialize() {
   try {
     db = openDatabase(config.dataDir)
     const auth = createAuth(db, config, config.authLimits)
-    const sites = await createSiteModule(config, db)
+    const settings = createSettings(db)
+    const sites = await createSiteModule(config, db, { settings })
     const access = createAccess(db, auth, sites)
-    const analytics = await createAnalytics(config, db, sites)
+    const analytics = await createAnalytics(config, db, sites, { ownerSettings: settings })
+    const privacy = createPrivacy(settings, sites)
     const admit = createAdmission(config.limits.maxConcurrentMutations + config.limits.maxQueuedMutations)
     await sites.recover()
     let closing = false
@@ -37,7 +41,7 @@ async function initialize() {
         .finally(() => { cleanup = undefined })
     }, 60_000)
     timer.unref()
-    return { config, auth, sites, access, analytics, admit, ready: () => !closing,
+    return { config, auth, settings, sites, access, analytics, privacy, admit, ready: () => !closing,
       async close() {
         if (closing) return
         closing = true

@@ -1,16 +1,17 @@
 import { expect, test } from '@playwright/test'
-import { createSite, issueKey, revokeTestKey, setVisibility, signIn } from './support'
+import { configurePrivacyPolicy, createSite, issueKey, revokeTestKey, setVisibility, signIn } from './support'
 
 // Headless browsers announce themselves and are filtered as bots; visitors use an ordinary agent.
 const visitorAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 test('visits to a public site appear in its statistics and the overview', async ({ browser, page }) => {
   await signIn(page)
+  await configurePrivacyPolicy(page)
   const keyLabel = `Statistics ${browser.browserType().name()} ${Date.now()}`
   const key = await issueKey(page, keyLabel)
   const name = `Measured ${browser.browserType().name()} ${Date.now()}`
   const created = await createSite(page.request, key, name, [
-    { path: 'index.html', content: '<!doctype html><title>Home</title><link rel="stylesheet" href="/style.css"><a href="/about/">About</a>' },
+    { path: 'index.html', content: '<!doctype html><title>Home</title><link rel="stylesheet" href="/style.css"><a href="/about/">About</a><footer><a href="/_agent/privacy">Privacy</a></footer>' },
     { path: 'about/index.html', content: '<!doctype html><title>About</title><h1>About</h1>' },
     { path: 'style.css', content: 'body{color:#123}' },
   ])

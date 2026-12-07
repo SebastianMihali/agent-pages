@@ -4,6 +4,7 @@ import {
   KeyRound,
   LogOut,
   RefreshCw,
+  Settings,
   ShieldCheck,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -18,6 +19,7 @@ import { ErrorMessage } from './error-message'
 import { KeysSection } from './keys-section'
 import { SitesSection } from './sites-section'
 import { OverviewSection } from './overview-section'
+import { SettingsSection } from './settings-section'
 import { useDraftGuard } from './use-draft-guard'
 
 export function OwnerApp({ selectedSiteId, returnPath, onSelectSite, editorOpen, initialFile, onOpenEditor }: {
@@ -189,6 +191,8 @@ function Login({ session, onAuthenticated }: {
   )
 }
 
+type Section = 'overview' | 'sites' | 'keys' | 'settings'
+
 function Dashboard({ session, selectedSiteId, returnPath, onSelectSite, onLoggedOut, onUnauthorized, editorOpen, initialFile, onOpenEditor }: {
   session: Extract<Session, { authenticated: true }>
   selectedSiteId?: string
@@ -200,14 +204,14 @@ function Dashboard({ session, selectedSiteId, returnPath, onSelectSite, onLogged
   onLoggedOut: () => Promise<void>
   onUnauthorized: () => void
 }) {
-  const [section, setSection] = useState<'overview' | 'sites' | 'keys'>(selectedSiteId ? 'sites' : 'overview')
+  const [section, setSection] = useState<Section>(selectedSiteId ? 'sites' : 'overview')
   const { confirmLeave, dialog, onDirtyChange, hasDrafts } = useDraftGuard()
   const [loggingOut, setLoggingOut] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => { if (selectedSiteId) setSection('sites') }, [selectedSiteId, editorOpen])
 
-  async function changeSection(next: 'overview' | 'sites' | 'keys') {
+  async function changeSection(next: Section) {
     if (next === section || !(await confirmLeave())) return
     setSection(next)
     if (next === 'overview') onSelectSite(undefined, true)
@@ -269,6 +273,13 @@ function Dashboard({ session, selectedSiteId, returnPath, onSelectSite, onLogged
           >
             API keys
           </NavigationButton>
+          <NavigationButton
+            active={section === 'settings'}
+            icon={<Settings aria-hidden="true" className="size-4" />}
+            onClick={() => void changeSection('settings')}
+          >
+            Settings
+          </NavigationButton>
         </nav>}
 
         <div className={editorOpen ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'min-w-0'}>
@@ -288,6 +299,8 @@ function Dashboard({ session, selectedSiteId, returnPath, onSelectSite, onLogged
               returnPath={returnPath}
               selectedSiteId={selectedSiteId}
             />
+          ) : section === 'settings' ? (
+            <SettingsSection csrfToken={session.csrfToken} onUnauthorized={onUnauthorized} />
           ) : (
             <KeysSection
               csrfToken={session.csrfToken}

@@ -1,8 +1,13 @@
-import type { ManifestEntry, OwnerSettings, RevisionHistory, RevisionView, SiteView } from '../../server/sites'
+import type { ManifestEntry, RevisionHistory, RevisionView, SiteView } from '../../server/sites'
+import type { OwnerSettings, PrivacyPolicy } from '../../server/settings'
+import type { PublishingWarning } from '../../server/privacy'
 import type { PublicationLimits } from './publication-plan'
 
-export type { OwnerSettings }
-export type BrowserSettings = OwnerSettings & { limits: PublicationLimits }
+export type { OwnerSettings, PrivacyPolicy }
+/** Owner settings with what the dashboard needs to explain them. */
+export type BrowserSettings = OwnerSettings & { countries: boolean; limits: PublicationLimits }
+/** A site as the detail view reads it, with the publishing requirements it misses. */
+export type SiteDetailView = SiteView & { warnings?: readonly PublishingWarning[] }
 
 export type Session =
   | { authenticated: false; csrfToken: string }

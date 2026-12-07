@@ -71,6 +71,7 @@ Claude Code also supports `claude mcp add --transport http --scope project`, but
 
 | Tool | Purpose |
 | --- | --- |
+| `get_publishing_requirements` | Read what every public site must contain, such as the privacy policy link. |
 | `create_site` | Create a private site from UTF-8 text files. |
 | `list_sites`, `get_site` | Find owned sites and read their metadata. |
 | `list_files`, `read_file` | Inspect a revision. Binary or oversized reads return an authenticated REST download path. |
@@ -84,6 +85,8 @@ Claude Code also supports `claude mcp add --transport http --scope project`, but
 All mutations require a fresh UUID `operationId`. Mutations of an existing site also require its current `expectedVersion`. Retry a lost response with the identical operation ID and input; reconcile a `VERSION_CONFLICT` by reading current state before issuing a new operation. The bundled [Agent Pages skill](../skills/agent-pages/SKILL.md) gives agents the complete workflow.
 
 MCP writes accept supported UTF-8 text files, including Markdown. Use the authenticated [REST API](api.md) for binary files such as PDF and images. Uploaded content never makes a site public implicitly.
+
+When the owner has configured a privacy policy in **Settings**, the MCP server's instructions tell the agent that every public site must link to `/_agent/privacy`, and give the footer to add. `get_publishing_requirements` returns the same rule, and mutation results for a public site that lacks the link carry `warnings: ["privacy_link_missing"]`. See [publishing requirements](api.md#publishing-requirements).
 
 ## 4. Give the agent a concrete task
 

@@ -6,6 +6,8 @@ import { readMultipart } from './multipart'
 import { parseSiteInput, siteInputSchemas } from './site-input'
 import type { SiteModule } from './sites'
 import type { Analytics } from './analytics'
+import type { Privacy } from './privacy'
+import type { SiteView } from './sites'
 import { exportResponse } from './site-export'
 
 const responseHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
@@ -20,7 +22,7 @@ function queryInput(url: URL): Record<string, unknown> {
   return result
 }
 
-export function createApiHandler(config: AppConfig, auth: ReturnType<typeof createAuth>, sites: SiteModule, analytics?: Analytics) {
+export function createApiHandler(config: AppConfig, auth: ReturnType<typeof createAuth>, sites: SiteModule, analytics?: Analytics, privacy?: Privacy) {
   const schemas = siteInputSchemas(config)
   // Production dispatch authenticates before admission; direct users authenticate here.
   return async (request: Request, authenticatedPrincipal?: Principal): Promise<Response | null> => {
@@ -29,6 +31,13 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
     try {
       requireOrigin(request, config.appOrigin, false)
       const principal = authenticatedPrincipal ?? auth.readBearer(request)
+      // Results of changes to site content or visibility say which publishing requirements the site misses.
+      const checked = async <T extends { site: SiteView }>(result: Promise<T>) => privacy ? privacy.annotate(principal, await result) : result
+      if (url.pathname === '/api/publishing-requirements' && privacy) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...responseHeaders, allow: 'GET' } })
+        if (url.search) throw new DomainError('INVALID_INPUT', 'Publishing requirements accept no query parameters')
+        return json(privacy.requirements(principal.ownerId))
+      }
       if (url.pathname === '/api/stats' && analytics) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...responseHeaders, allow: 'GET' } })
         const query = queryInput(url)
@@ -46,7 +55,7 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
       }
       if (!siteId && request.method === 'POST') {
         if (url.search) throw new DomainError('INVALID_INPUT', 'Query parameters are not accepted for mutations')
-        return json(await sites.createSite(principal, parseSiteInput(schemas.create, await readJson(request, config.limits.maxJsonBodyBytes))), 201)
+        return json(await checked(sites.createSite(principal, parseSiteInput(schemas.create, await readJson(request, config.limits.maxJsonBodyBytes)))), 201)
       }
       if (!siteId && request.method === 'GET') return json(await sites.listSites(principal, parseSiteInput(schemas.list, query)))
       if (siteId && !resource && request.method === 'GET') {
@@ -61,8 +70,8 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
         return json(await sites.listRevisions(principal, { siteId }))
       }
       if (siteId && resource === 'restore' && request.method === 'POST') {
-        return json(await sites.restoreRevision(principal, { siteId,
-          ...parseSiteInput(schemas.restore, await readJson(request, config.limits.maxJsonBodyBytes)) }))
+        return json(await checked(sites.restoreRevision(principal, { siteId,
+          ...parseSiteInput(schemas.restore, await readJson(request, config.limits.maxJsonBodyBytes)) })))
       }
       if (siteId && resource === 'file' && request.method === 'GET') {
         const file = await sites.openOwnedFile(principal, parseSiteInput(schemas.read, { ...query, siteId }))
@@ -76,17 +85,17 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
         if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'multipart/form-data') {
           const upload = await readMultipart(request, config, { fields: schemas.delete })
           try {
-            return json(await sites.writeFiles(principal, { siteId, operationId: upload.manifest.operationId,
-              expectedVersion: upload.manifest.expectedVersion, files: upload.files, maximumUploadBytes: upload.maximumUploadBytes }))
+            return json(await checked(sites.writeFiles(principal, { siteId, operationId: upload.manifest.operationId,
+              expectedVersion: upload.manifest.expectedVersion, files: upload.files, maximumUploadBytes: upload.maximumUploadBytes })))
           } finally { await upload.close() }
         }
-        return json(await sites.writeFiles(principal, { ...parseSiteInput(schemas.write, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
+        return json(await checked(sites.writeFiles(principal, { ...parseSiteInput(schemas.write, await readJson(request, config.limits.maxJsonBodyBytes)), siteId })))
       }
       if (siteId && resource === 'files/delete' && request.method === 'POST') {
-        return json(await sites.deleteFiles(principal, { ...parseSiteInput(schemas.deleteFiles, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
+        return json(await checked(sites.deleteFiles(principal, { ...parseSiteInput(schemas.deleteFiles, await readJson(request, config.limits.maxJsonBodyBytes)), siteId })))
       }
       if (siteId && resource === 'visibility' && request.method === 'PUT') {
-        return json(await sites.setVisibility(principal, { ...parseSiteInput(schemas.visibility, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
+        return json(await checked(sites.setVisibility(principal, { ...parseSiteInput(schemas.visibility, await readJson(request, config.limits.maxJsonBodyBytes)), siteId })))
       }
       if (siteId && resource === 'expiration' && request.method === 'PUT') {
         return json(await sites.setExpiration(principal, { ...parseSiteInput(schemas.expiration, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))

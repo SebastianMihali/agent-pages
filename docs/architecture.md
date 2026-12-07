@@ -12,6 +12,8 @@ The [glossary](../CONTEXT.md) defines the domain terms. The public integration c
 | Identity, sessions, private-site grants and API keys | `src/server/auth/` |
 | Host validation and content delivery | `src/server/hosts.ts`, `src/server/content.ts`, `src/server/access.ts` |
 | Cookieless visit statistics for public sites | `src/server/analytics/` |
+| Owner settings: site defaults and the privacy policy | `src/server/settings/` |
+| Privacy page, publishing requirements and the privacy link check | `src/server/privacy/` |
 | REST and MCP adapters | `src/server/api.ts`, `src/server/mcp.ts`, `src/server/mcp-tools.ts` |
 | Dashboard transport | `src/server/web-auth.ts`, `src/server/web-sites.ts`, `src/server/web-file.ts` |
 | File rules shared by server and browser | `src/shared/site-file.ts` |
@@ -52,6 +54,12 @@ Browser references: [same-origin policy](https://developer.mozilla.org/en-US/doc
 Content delivery already sees every navigation, because site responses are `no-store` and never cached by the proxy. Counting there needs no script or storage on the visitor's device, works for sites that agents publish without modification and keeps hosted pages free of third parties. The cost is that the server sees only requests: it cannot measure time on page or scrolling, and its bot filtering relies on headers.
 
 The content handler calls the analytics module only for public sites, after it has resolved the response. Recording never throws into delivery: hits are buffered in memory with the day's visitor hash already computed, so no address is retained, and are written to SQLite in batches. The analytics module owns its tables and migration. Aggregates reference `sites` with `ON DELETE CASCADE`, so reclaiming a site removes its statistics.
+
+### Why the privacy policy is served by Agent Pages
+
+Statistics make every public site process personal data, so each one needs a privacy notice, and sites are written by agents that cannot be trusted to copy one correctly. Agent Pages therefore serves the owner's single policy at `/_agent/privacy` on every site's origin, where agents cannot write, and asks only for a link. One relative link works on every site, and the statistics section reflects each site's own switch. The policy text is generated from a few fields, so it changes with Agent Pages rather than being frozen into old revisions.
+
+The settings module owns the `owner_settings` table; the site module reads the defaults for new sites from it, and both the site and analytics modules require a configured policy before statistics count. The privacy module checks the link only in the root `index.html` of the active revision. Revisions are immutable, so the result is cached in memory by revision ID instead of being stored with it; a restart recomputes it on first use. The check never blocks a change: it returns `privacy_link_missing` as a warning, because a hard rule would stop an agent mid-task over a footer.
 
 ## Publication and recovery
 

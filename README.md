@@ -19,6 +19,8 @@ Coding agents can build a report, a prototype or a landing page in minutes, but 
 - **Stable URLs.** Updates publish atomically at the same address, and version checks stop two agents from silently overwriting each other.
 - **Isolated origins.** Each site's code runs on its own hostname, separate from the dashboard and API.
 - **Owner dashboard.** Upload files or folders, edit text in the browser, restore earlier revisions, set expirations and export a ZIP.
+- **Cookieless statistics.** Turn on visit counts per site: page views, daily visitors, top pages, referrers, countries and devices, counted on the server without cookies, scripts or third parties.
+- **Privacy policy included.** Write one policy in Settings, or link your own. Every site serves it at `/_agent/privacy` in English and Italian, and agents are told to link it from public sites.
 - **Self-hosted.** One container and one data volume on your server and domain.
 
 ## Try it locally
@@ -55,7 +57,7 @@ Follow [Agent setup](docs/agent-setup.md) to configure MCP or REST and copy a re
 3. **Update in place.** Upload changed files, save an edit in the file workspace, or ask your agent to publish an update. Complete revisions become active atomically; the site's URL and visibility are preserved. Version checks prevent silently overwriting a concurrent update.
 4. **Control access and lifetime.** Keep the site private or explicitly make it public. Set or remove its expiration while it is live, export its files, or delete it when finished.
 
-Sites start private to their owner. New sites inherit the owner's expiration preset unless creation supplies an explicit expiration, and a live site's expiration can be changed later. An explicit visibility change makes a site public, and it can be made private again. The application and each site's uploaded code run on separate browser origins. Owners can inspect and restore bounded revision history through the dashboard, REST and MCP. Private sharing, multiple accounts, ZIP imports and SPA fallback are outside this MVP.
+Sites start private to their owner. New sites inherit the owner's expiration preset from **Settings** unless creation supplies an explicit expiration, and a live site's expiration can be changed later. An explicit visibility change makes a site public, and it can be made private again. The application and each site's uploaded code run on separate browser origins. Owners can inspect and restore bounded revision history through the dashboard, REST and MCP. Private sharing, multiple accounts, ZIP imports and SPA fallback are outside this MVP.
 
 ## How it's built
 
@@ -81,6 +83,24 @@ These are screenshots of the running application with disposable demo data. The 
 Select a site to see its stable URL, current version and files. Upload files or a folder, change its expiration, explicitly make it public, or export its active content as a ZIP.
 
 ![Site detail with a private site, expiration controls, file uploads, ZIP export and the file list](docs/screenshots/sites.png)
+
+</details>
+
+<details>
+<summary><strong>Read cookieless visit statistics</strong></summary>
+
+Turn statistics on for a public site to see page views, daily visitors and 404s over 7, 30 or 90 days, with a table view of the chart and the top pages, referrers, countries, browsers, operating systems, devices and languages. Visits are counted on the server: no cookies, scripts or IP addresses are stored. The Overview ranks all sites the same way. See [statistics](docs/operations.md#statistics) for what is collected.
+
+![Statistics of a public site over 90 days: totals, a daily chart of page views and visitors, and top pages, referrers and countries](docs/screenshots/statistics.png)
+
+</details>
+
+<details>
+<summary><strong>Set site defaults and the privacy policy</strong></summary>
+
+**Settings** holds the expiration and statistics defaults for new sites and the privacy policy every site serves at `/_agent/privacy`. Statistics stay off until a policy is configured. See [privacy policy](docs/operations.md#privacy-policy).
+
+![Settings with site defaults, a generated privacy policy form and the statistics summary](docs/screenshots/settings.png)
 
 </details>
 
@@ -161,7 +181,7 @@ ADMIN_PASSWORD_HASH=<paste the generated scrypt hash here>
 PORT=3000
 ```
 
-`CONTENT_BASE_DOMAIN` is a hostname without `https://` or `*.`. Paste the hash as an unquoted value, preserving every `$` character. Keep the file private and untracked. Optional storage, file-size and request limits are listed in `.env.example`.
+`CONTENT_BASE_DOMAIN` is a hostname without `https://` or `*.`. Paste the hash as an unquoted value, preserving every `$` character. Keep the file private and untracked. Optional storage, file-size and request limits are listed in `.env.example`. Statistics and the privacy policy are set in the dashboard, not here; behind a CDN, set `CLIENT_IP_HEADER` as described in [statistics](docs/operations.md#statistics).
 
 ### 3. Build and start
 
@@ -214,7 +234,8 @@ Production requires HTTPS, an application hostname and a wildcard on one delegat
 
 - [Installation, proxy and backup operations](docs/operations.md)
 - [Agent and skill setup](docs/agent-setup.md)
-- [Owner dashboard: editing, revisions, export and deletion](docs/dashboard.md)
+- [Owner dashboard: editing, revisions, statistics, settings, export and deletion](docs/dashboard.md)
+- [Statistics and the privacy policy](docs/operations.md#statistics)
 - [REST API reference](docs/api.md)
 - [Development, tests and release publishing](docs/development.md)
 - [Architecture](docs/architecture.md) and [domain glossary](CONTEXT.md)

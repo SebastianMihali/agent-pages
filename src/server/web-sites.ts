@@ -4,6 +4,9 @@ import type { AppConfig } from './config'
 import type { SiteModule } from './sites'
 import type { Access } from './access'
 import type { Analytics } from './analytics'
+import type { Privacy } from './privacy'
+import { settingsUpdateSchema, type Settings } from './settings'
+import type { SiteView } from './sites'
 import { localReturnPath } from './access'
 import { readBody, readJson } from './body'
 import { DomainError, errorResponse, requireOrigin } from './errors'
@@ -11,7 +14,6 @@ import { exportResponse } from './site-export'
 import { siteOrigin } from './hosts'
 import { siteInputSchemas } from './site-input'
 import { cookieNames, json, parseInput, readCookie, type Auth } from './web-auth'
-import { allowedDefaultExpiresInSeconds } from './sites/expiration'
 import { editorByteLimit, readWebFile } from './web-file'
 import { fileLanguage } from '../shared/site-file'
 import { readMultipart } from './multipart'
@@ -28,7 +30,8 @@ function postForm(action: string, fields: Record<string, string>) {
   } })
 }
 
-export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: SiteModule, access: Access, analytics?: Analytics) {
+export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: SiteModule, access: Access,
+  owner: Readonly<{ settings: Settings; privacy: Privacy }>, analytics?: Analytics) {
   const schemas = siteInputSchemas(config)
   const deletion = schemas.delete.extend({ csrfToken: z.string().max(128) })
   const fileDeletion = schemas.deleteFiles.extend({ csrfToken: z.string().max(128) })
@@ -39,16 +42,16 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
   const fileRead = schemas.read.extend({ mode: z.enum(['download', 'preview']).optional() })
     .refine((input) => !input.revisionId || input.mode !== undefined)
   const fileWrite = schemas.delete.extend({ csrfToken: z.string().max(128), path: z.string().min(1).max(512), content: z.string() })
-  const settings = z.strictObject({ csrfToken: z.string().max(128),
-    defaultExpiresInSeconds: z.number().int().refine((value) => allowedDefaultExpiresInSeconds.has(value)).nullable() })
+  const settingsChange = settingsUpdateSchema.extend({ csrfToken: z.string().max(128) })
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url)
     const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|analytics|export|revisions|restore|stats))?)?$/.exec(url.pathname)
     const overview = url.pathname === '/web/overview'
     const stats = analytics && (url.pathname === '/web/stats' || web?.[2] === 'stats')
     const ownerSettings = url.pathname === '/web/settings'
+    const policyPreview = url.pathname === '/web/settings/privacy-preview'
     const opening = /^\/sites\/([a-f0-9]{32})\/open$/.exec(url.pathname)
-    if (!web && !opening && !ownerSettings && !overview && !stats) return null
+    if (!web && !opening && !ownerSettings && !policyPreview && !overview && !stats) return null
     try {
       const sessionToken = readCookie(request, cookieNames(config).session)
       if (overview || stats || web?.[2] === 'file' || web?.[2] === 'revisions' || web?.[2] === 'restore') {
@@ -89,6 +92,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
       }
       if (request.method !== 'GET') requireOrigin(request, config.appOrigin)
       const session = auth.requireSession(sessionToken)
+      const checked = async <T extends { site: SiteView }>(result: Promise<T>) => owner.privacy.annotate(session, await result)
       const creating = Boolean(web && !web[1] && request.method === 'POST')
       const writing = web?.[2] === 'files' && request.method === 'PUT'
       const deletingFiles = web?.[2] === 'files/delete'
@@ -108,27 +112,27 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         if (creating) {
           const upload = await readMultipart(request, config, { fields: schemas.create.omit({ files: true }), deadlineMs: 120_000 })
           try {
-            return json(await sites.createSite(session, { ...upload.manifest, files: upload.files, maximumUploadBytes: upload.maximumUploadBytes }), 201)
+            return json(await checked(sites.createSite(session, { ...upload.manifest, files: upload.files, maximumUploadBytes: upload.maximumUploadBytes })), 201)
           } finally { await upload.close() }
         }
         const upload = await readMultipart(request, config, { fields: schemas.delete, deadlineMs: 120_000 })
         try {
-          return json(await sites.writeFiles(session, { ...upload.manifest, siteId: web![1], files: upload.files, maximumUploadBytes: upload.maximumUploadBytes }))
+          return json(await checked(sites.writeFiles(session, { ...upload.manifest, siteId: web![1], files: upload.files, maximumUploadBytes: upload.maximumUploadBytes })))
         } finally { await upload.close() }
       }
       if (deletingFiles) {
         if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } })
         const input = parseInput(fileDeletion, await readJson(request, config.limits.maxJsonBodyBytes))
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
-        return json(await sites.deleteFiles(session, { siteId: web![1], operationId: input.operationId,
-          expectedVersion: input.expectedVersion, paths: input.paths }))
+        return json(await checked(sites.deleteFiles(session, { siteId: web![1], operationId: input.operationId,
+          expectedVersion: input.expectedVersion, paths: input.paths })))
       }
       if (restoring) {
         if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } })
         const input = parseInput(restore, await readJson(request, config.limits.maxJsonBodyBytes))
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
-        return json(await sites.restoreRevision(session, { siteId: web![1], revisionId: input.revisionId,
-          operationId: input.operationId, expectedVersion: input.expectedVersion }))
+        return json(await checked(sites.restoreRevision(session, { siteId: web![1], revisionId: input.revisionId,
+          operationId: input.operationId, expectedVersion: input.expectedVersion })))
       }
       if (stats) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
@@ -141,15 +145,29 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
         return json(await sites.getOverview(session))
       }
+      if (policyPreview) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
+        const lang = url.searchParams.get('lang')
+        if ([...url.searchParams.keys()].some((key) => key !== 'lang') || (lang !== null && lang !== 'en' && lang !== 'it')) {
+          throw new DomainError('INVALID_INPUT', 'The preview accepts only lang=en or lang=it')
+        }
+        const page = owner.privacy.preview(request, session.ownerId, `your-site.${config.contentBaseDomain}`)
+        if (!page) throw new DomainError('NOT_FOUND', 'No privacy policy is configured')
+        for (const [name, value] of Object.entries({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })) page.headers.set(name, value)
+        return page
+      }
       if (ownerSettings) {
+        if (url.search) throw new DomainError('INVALID_INPUT', 'Settings accept no query parameters')
         if (request.method === 'GET') {
           const { maxFileBytes, maxBatchFiles, maxMultipartBodyBytes, maxFilesPerSite, maxSiteBytes } = config.limits
-          return json({ ...await sites.getOwnerSettings(session), limits: { maxFileBytes, maxBatchFiles, maxMultipartBodyBytes, maxFilesPerSite, maxSiteBytes } })
+          return json({ ...owner.settings.get(session.ownerId), countries: analytics?.countries ?? false,
+            limits: { maxFileBytes, maxBatchFiles, maxMultipartBodyBytes, maxFilesPerSite, maxSiteBytes } })
         }
         if (request.method === 'POST') {
-          const input = parseInput(settings, await readJson(request, 4096))
-          auth.verifySessionCsrf(sessionToken, input.csrfToken)
-          return json(await sites.setOwnerSettings(session, { defaultExpiresInSeconds: input.defaultExpiresInSeconds }))
+          const { csrfToken, ...update } = parseInput(settingsChange, await readJson(request, config.limits.maxJsonBodyBytes))
+          auth.verifySessionCsrf(sessionToken, csrfToken)
+          return json(owner.settings.update(session, update))
         }
         return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
       }
@@ -167,15 +185,17 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
         if (!fileLanguage(input.path)) throw new DomainError('UNSUPPORTED_MEDIA_TYPE', 'Only supported text files can be edited')
         if (Buffer.byteLength(input.content) > editorByteLimit(config)) throw new DomainError('PAYLOAD_TOO_LARGE', 'File exceeds the editor limit')
-        return json(await sites.editFile(session, { siteId, operationId: input.operationId, expectedVersion: input.expectedVersion,
-          path: input.path, content: input.content }))
+        return json(await checked(sites.editFile(session, { siteId, operationId: input.operationId, expectedVersion: input.expectedVersion,
+          path: input.path, content: input.content })))
       }
       if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration' && action !== 'analytics') {
         const query: Record<string, unknown> = Object.fromEntries(url.searchParams)
         if (query.limit !== undefined) query.limit = Number(query.limit)
         if (!siteId) return json(await sites.listSites(session, parseInput(schemas.list, query)))
         if (action === 'files') return json(await sites.listFiles(session, parseInput(schemas.listFiles, { ...query, siteId })))
-        return json(await sites.getSite(session, siteId))
+        const site = await sites.getSite(session, siteId)
+        const warnings = await owner.privacy.warnings(session, site)
+        return json(warnings.length ? { ...site, warnings } : site)
       }
       if (request.method === 'DELETE' && siteId && !action) {
         if (url.search) throw new DomainError('INVALID_INPUT', 'Query parameters are not accepted for deletion')
@@ -186,8 +206,8 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
       if (request.method === 'POST' && action === 'visibility') {
         const input = parseInput(visibility, await readJson(request, 4096))
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
-        return json(await sites.setVisibility(session, { operationId: input.operationId,
-          expectedVersion: input.expectedVersion, visibility: input.visibility, siteId }))
+        return json(await checked(sites.setVisibility(session, { operationId: input.operationId,
+          expectedVersion: input.expectedVersion, visibility: input.visibility, siteId })))
       }
       if (request.method === 'POST' && action === 'expiration') {
         const input = parseInput(expiration, await readJson(request, 4096))

@@ -85,7 +85,8 @@ export function StatsPanel({ site, controls, onSelectSite, onUnauthorized, class
       </div>
     </div>
 
-    {stats && !stats.collecting && <Notice>{!site ? 'No site is counting visits. Turn statistics on in the detail of a public site.'
+    {stats && !stats.collecting && <Notice>{!stats.privacyPolicy ? 'Statistics need a privacy policy that tells visitors about them. Add one in Settings to start counting visits.'
+      : !site ? 'No site is counting visits. Turn statistics on in the detail of a public site.'
       : !site.analytics ? 'Statistics are off for this site. Earlier statistics stay available.'
       : site.visibility === 'private' ? 'Visits are counted only while the site is public.'
       : 'This site is not counting visits.'}</Notice>}
@@ -151,18 +152,20 @@ function niceCeiling(value: number) {
 }
 
 const chartHeight = 176
-const plot = { top: 8, right: 8, bottom: 24, left: 36 }
+const frame = { top: 8, right: 8, bottom: 24 }
 
 function DailyChart({ daily }: { daily: readonly DailyStats[] }) {
   const [container, width] = useWidth<HTMLDivElement>()
   const [active, setActive] = useState<number | null>(null)
   const maximum = niceCeiling(Math.max(0, ...daily.map((day) => Math.max(day.pageviews, day.visitors))))
+  const ticks = [0, maximum / 2, maximum]
+  // Room for the widest axis label at 11px, such as "10,000", plus its gap to the plot.
+  const plot = { ...frame, left: 16 + Math.max(...ticks.map((tick) => numbers.format(tick).length)) * 6.5 }
   const innerWidth = Math.max(0, width - plot.left - plot.right)
   const innerHeight = chartHeight - plot.top - plot.bottom
   const x = (index: number) => plot.left + (daily.length === 1 ? innerWidth / 2 : (index / (daily.length - 1)) * innerWidth)
   const y = (value: number) => plot.top + innerHeight - (value / maximum) * innerHeight
   const path = (key: 'pageviews' | 'visitors') => daily.map((day, index) => `${index ? 'L' : 'M'}${x(index).toFixed(1)},${y(day[key]).toFixed(1)}`).join('')
-  const ticks = [0, maximum / 2, maximum]
   const labels = [0, Math.floor((daily.length - 1) / 2), daily.length - 1]
   const empty = daily.every((day) => day.pageviews === 0)
 

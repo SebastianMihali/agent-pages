@@ -23,7 +23,7 @@ import {
   messageFrom,
   requestJson,
 } from './api'
-import type { BrowserSettings, FileListResponse, OwnerSettings, SiteListResponse } from './api'
+import type { BrowserSettings, FileListResponse, SiteDetailView, SiteListResponse } from './api'
 import { ErrorMessage } from './error-message'
 import { FileWorkspace } from './file-workspace'
 import { PublicationDialog, PublicationPicker } from './publication-dialog'
@@ -52,7 +52,6 @@ export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSi
   const [loadingMore, setLoadingMore] = useState(false)
   const [settings, setSettings] = useState<BrowserSettings | null>(null)
   const [creatingSite, setCreatingSite] = useState(false)
-  const [savingSettings, setSavingSettings] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadSites = useCallback(async (nextCursor?: string) => {
@@ -94,21 +93,6 @@ export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSi
     if (!selectedSiteId && sites[0]) onSelectSite(sites[0].id, true)
   }, [onSelectSite, selectedSiteId, sites])
 
-  async function setDefaultExpiration(value: string) {
-    setSavingSettings(true)
-    setError(null)
-    try {
-      const defaultExpiresInSeconds = value === 'never' ? null : Number(value)
-      const updated = await requestJson<OwnerSettings>('/web/settings', {
-        method: 'POST', body: JSON.stringify({ csrfToken, defaultExpiresInSeconds }),
-      })
-      setSettings((current) => current ? { ...current, ...updated } : current)
-    } catch (cause) {
-      if (isUnauthorized(cause)) onUnauthorized()
-      else setError(messageFrom(cause))
-    } finally { setSavingSettings(false) }
-  }
-
   return (
     <section aria-label={editorOpen ? 'Site workspace' : undefined} aria-labelledby={editorOpen ? undefined : 'sites-heading'} className={editorOpen ? 'flex min-h-0 flex-1 flex-col' : undefined}>
       {!editorOpen && <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -119,21 +103,6 @@ export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSi
         </div>
         <div className="flex flex-wrap items-end gap-2">
           {(loading || sites.length > 0 || selectedSiteId) && <Button disabled={!settings} onClick={() => setCreatingSite(true)}>New site</Button>}
-          <label className="text-xs font-medium text-slate-600">
-            <span className="mb-1.5 block">New sites expire after</span>
-            <select
-              aria-label="New sites expire after"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
-              disabled={!settings || savingSettings}
-              onChange={(event) => void setDefaultExpiration(event.target.value)}
-              value={settings?.defaultExpiresInSeconds === null ? 'never' : String(settings?.defaultExpiresInSeconds ?? '')}
-            >
-              <option value="86400">1 day</option>
-              <option value="604800">7 days</option>
-              <option value="2592000">30 days</option>
-              <option value="never">Never</option>
-            </select>
-          </label>
           <Button aria-label="Refresh site list" onClick={() => void loadSites()} variant="secondary" size="icon">
             <RefreshCw aria-hidden="true" className={`size-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
@@ -256,7 +225,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   onDirtyChange: (dirty: boolean) => void
   onUnauthorized: () => void
 }) {
-  const [site, setSite] = useState<SiteView | null>(null)
+  const [site, setSite] = useState<SiteDetailView | null>(null)
   const [publication, setPublication] = useState<PickedFile[] | null>(null)
   const [deletingPath, setDeletingPath] = useState<string | null>(null)
   const [editorDirty, setEditorDirty] = useState(false)
@@ -278,7 +247,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   const loadDetail = useCallback(async () => {
     setError(null)
     try {
-      const nextSite = await requestJson<SiteView>(`/web/sites/${encodeURIComponent(siteId)}`)
+      const nextSite = await requestJson<SiteDetailView>(`/web/sites/${encodeURIComponent(siteId)}`)
       setSite(nextSite)
       if (nextSite.expiresAt && Date.parse(nextSite.expiresAt) <= Date.now()) {
         return
@@ -490,6 +459,11 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             </Button>
           )}
         </div>
+        {site.warnings?.includes('privacy_link_missing') && <div role="note" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950">
+          <p className="text-sm font-medium">This public site does not link to your privacy policy.</p>
+          <p className="mt-1 text-xs leading-5 text-amber-900">Add this footer to <span className="font-mono">index.html</span>, or ask your agent to: it reads the requirement from Agent Pages.</p>
+          <p className="mt-2 break-all rounded-md bg-white/70 px-2.5 py-1.5 font-mono text-xs text-amber-950">{'<footer><a href="/_agent/privacy">Privacy</a></footer>'}</p>
+        </div>}
         {confirmPublic && <Dialog label="Confirm public access" title={<>Make “{site.name}” public?</>} busy={changingVisibility}
           onClose={() => { setConfirmPublic(false); setError(null) }}
           actions={<>
@@ -534,7 +508,9 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
       </div>
       <div className="border-t border-slate-100 p-5 sm:p-6">
         <StatsPanel site={site} onUnauthorized={onUnauthorized} controls={!expired && <Button size="small" variant="secondary"
-          disabled={editorDirty || changingAnalytics || changingVisibility || deleting || deleteCommand !== null}
+          disabled={editorDirty || changingAnalytics || changingVisibility || deleting || deleteCommand !== null
+            // Statistics need a privacy policy to turn on; turning them off always works.
+            || (!site.analytics && !settings?.privacyPolicy)}
           onClick={() => void setAnalytics(!site.analytics)}>
           {changingAnalytics && <Spinner />}
           {site.analytics ? 'Turn off statistics' : 'Turn on statistics'}

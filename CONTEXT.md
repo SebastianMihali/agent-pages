@@ -52,6 +52,14 @@ _Avoid_: User when the viewing role matters
 A visitor's top-level navigation to an HTML page of a public site that returned the page. Asset requests, redirects and 404s are not page views.
 _Avoid_: Hit, request
 
+**Privacy policy**:
+The owner's single notice to visitors about personal data, served on every site at `/_agent/privacy`. Statistics require one.
+_Avoid_: Cookie policy, since public sites set no cookies
+
+**Publishing requirement**:
+Something the owner requires every public site to contain, currently a link to the privacy policy. A site missing one is still published, with a warning.
+_Avoid_: Validation, because it never blocks a change
+
 **Daily visitor**:
 A visitor recognized within one site and one UTC day without cookies. The same person on another day or site is another daily visitor.
 _Avoid_: Unique visitor or user over periods longer than a day

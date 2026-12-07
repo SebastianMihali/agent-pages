@@ -8,6 +8,8 @@ import { readJson } from './body'
 export function createMcpHandler(config: AppConfig, dependencies: {
   authenticate: (request: Request) => Principal | Promise<Principal>
   register: (server: McpServer, principal: Principal) => void
+  /** What agents should know before using the tools, sent when a session initializes. */
+  instructions?: (principal: Principal) => string
 }) {
   return async (request: Request, authenticatedPrincipal?: Principal): Promise<Response> => {
     let server: McpServer | undefined
@@ -18,7 +20,7 @@ export function createMcpHandler(config: AppConfig, dependencies: {
         return new Response(null, { status: 405, headers: { allow: 'POST', 'cache-control': 'no-store' } })
       }
       const parsedBody = await readJson(request, config.limits.maxJsonBodyBytes)
-      server = new McpServer({ name: 'agent-pages', version: '0.2.0' })
+      server = new McpServer({ name: 'agent-pages', version: '0.2.0' }, { instructions: dependencies.instructions?.(principal) })
       dependencies.register(server, principal)
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
       await server.connect(transport)

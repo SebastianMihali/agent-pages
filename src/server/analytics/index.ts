@@ -3,7 +3,8 @@ import type { AppConfig } from '../config'
 import type { AppDatabase } from '../db'
 import { logFailure, type Principal } from '../errors'
 import type { SiteModule } from '../sites'
-import { openCountryLookup, type CountryLookup } from './geo'
+import { createSettings, type Settings } from '../settings'
+import { canLocate, openCountryLookup, type CountryLookup } from './geo'
 import { clientAddress, primaryLanguage, referrerHost, skipReason, software } from './visitor'
 
 export const statsDimensions = ['page', 'referrer', 'country', 'browser', 'os', 'device', 'language'] as const
@@ -14,10 +15,13 @@ export type DailyStats = Readonly<{ date: string; pageviews: number; visitors: n
 export type SiteStatsSummary = Readonly<{ siteId: string; name: string; pageviews: number; visitors: number }>
 export type Stats = Readonly<{
   /**
-   * Whether visits are being counted now: for a site, it is public with statistics turned on;
-   * for the installation, at least one such site exists. Stored statistics remain readable either way.
+   * Whether visits are being counted now: the owner has a privacy policy and, for a site, it is public
+   * with statistics turned on; for the installation, at least one such site exists. Stored statistics
+   * remain readable either way.
    */
   collecting: boolean
+  /** Whether the owner has a privacy policy; without one nothing is counted. */
+  privacyPolicy: boolean
   /** The site these statistics describe, or null for all active sites of the owner. */
   site: Readonly<{ id: string; name: string }> | null
   days: number
@@ -31,18 +35,21 @@ export type Stats = Readonly<{
 }>
 
 export type ContentHit = Readonly<{
-  site: Readonly<{ id: string; visibility: 'public' | 'private'; analytics: boolean }>
+  site: Readonly<{ id: string; ownerId: string; visibility: 'public' | 'private'; analytics: boolean }>
   path: string
   notFound: boolean
 }>
 
 export interface Analytics {
   /**
-   * Count a response served by a site. Only public sites with statistics turned on are counted.
+   * Count a response served by a site. Only public sites with statistics turned on are counted,
+   * and only while their owner has a privacy policy.
    * Never throws; it must not affect serving.
    */
   record(request: Request, hit: ContentHit): void
   getStats(principal: Principal, query: Readonly<{ siteId?: string; days?: number }>): Promise<Stats>
+  /** Whether a country database is loaded; without one, every country is unknown. */
+  readonly countries: boolean
   flush(): void
   close(): void
 }
@@ -101,10 +108,14 @@ function migrate(sql: AppDatabase['sql']) {
 export async function createAnalytics(config: AppConfig, database: AppDatabase, sites: SiteModule, options: {
   now?: () => number
   countryOf?: CountryLookup
+  /** Owner settings; read from the same database when omitted. */
+  ownerSettings?: Settings
 } = {}): Promise<Analytics> {
   const { sql } = database
   migrate(sql)
   const settings = config.analytics
+  const ownerSettings = options.ownerSettings ?? createSettings(database)
+  const hasPolicy = (ownerId: string) => ownerSettings.get(ownerId).privacyPolicy !== null
   const now = options.now ?? Date.now
   const countryOf = options.countryOf ?? await openCountryLookup(settings.geoipDatabasePath)
   let salt: { day: string; value: Buffer } | undefined
@@ -206,10 +217,12 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
   }
 
   return {
+    countries: canLocate(countryOf),
     record(request, hit) {
       if (hit.site.visibility !== 'public' || !hit.site.analytics) return
       try {
-        if (skipReason(request) !== null) return
+        // Header checks are cheap; the policy lookup reads SQLite.
+        if (skipReason(request) !== null || !hasPolicy(hit.site.ownerId)) return
         const day = utcDay(now())
         const agent = request.headers.get('user-agent')!.trim()
         const address = clientAddress(request.headers, settings.clientIpHeader)
@@ -249,12 +262,14 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
       const summaries = site ? [] : sql.prepare(`SELECT s.id siteId, s.name name, sum(d.pageviews) pageviews, sum(d.visitors) visitors
         FROM analytics_daily d ${scope} GROUP BY s.id HAVING sum(d.pageviews)>0 ORDER BY pageviews DESC, visitors DESC, s.name LIMIT 50`)
         .all(...range) as SiteStatsSummary[]
-      const collecting = site
+      const privacyPolicy = hasPolicy(principal.ownerId)
+      const collecting = privacyPolicy && (site
         ? site.visibility === 'public' && site.analytics && (site.expiresAt === null || Date.parse(site.expiresAt) > now())
         : !!sql.prepare(`SELECT 1 FROM sites WHERE owner_id=? AND lifecycle='active' AND visibility='public' AND analytics=1
-            AND (expires_at_ms IS NULL OR expires_at_ms>?) LIMIT 1`).get(principal.ownerId, now())
+            AND (expires_at_ms IS NULL OR expires_at_ms>?) LIMIT 1`).get(principal.ownerId, now()))
       return {
         collecting,
+        privacyPolicy,
         site: site ? { id: site.id, name: site.name } : null,
         days, from, to, totals, daily,
         top: {
