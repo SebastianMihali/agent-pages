@@ -16,7 +16,7 @@ Coding agents can build a report, a prototype or a landing page in minutes, but 
 
 - **Publish from any agent.** MCP tools and a REST API work with Claude Code, Codex and other clients. A bundled skill teaches the agent the publishing workflow.
 - **Private by default.** A new site is visible only to its owner until it is explicitly made public.
-- **Stable URLs.** Updates publish atomically at the same address, and version checks stop two agents from silently overwriting each other.
+- **Stable URLs you can name.** Updates publish atomically at the same address, and version checks stop two agents from silently overwriting each other. Keep the generated hostname or serve a site at a subdomain you choose, such as `portfolio.sites.example.com`.
 - **Isolated origins.** Each site's code runs on its own hostname, separate from the dashboard and API.
 - **Owner dashboard.** Upload files or folders, edit text in the browser, restore earlier revisions, set expirations and export a ZIP.
 - **Cookieless statistics.** Turn on visit counts per site: page views, daily visitors, top pages, referrers, countries and devices, counted on the server without cookies, scripts or third parties.
@@ -34,7 +34,7 @@ docker compose -f compose.local.yaml run --rm password
 docker compose -f compose.local.yaml up --build --detach
 ```
 
-The first command builds the image and asks for an owner password without echoing it. Only its hash is stored, in a local Docker volume. Open `http://app.agent-pages.localhost:3000` in a browser that resolves `*.localhost` to your computer, such as Chrome or Firefox, and sign in as `owner`. Each site gets its own address under `http://<site-id>.sites.agent-pages.localhost:3000`, shown in the dashboard and returned to agents.
+The first command builds the image and asks for an owner password without echoing it. Only its hash is stored, in a local Docker volume. Open `http://app.agent-pages.localhost:3000` in a browser that resolves `*.localhost` to your computer, such as Chrome or Firefox, and sign in as `owner`. Each site gets its own address under `http://<site-id>.sites.agent-pages.localhost:3000`, or a subdomain you choose such as `http://portfolio.sites.agent-pages.localhost:3000`, shown in the dashboard and returned to agents.
 
 To connect an agent, create a key in **API keys** and follow the [agent setup guide](docs/agent-setup.md) using `http://app.agent-pages.localhost:3000/mcp` as the MCP URL. If the agent reports that the host cannot be found, its system resolver does not map `*.localhost` to your computer. Add `127.0.0.1 app.agent-pages.localhost` to your hosts file; an IP address in the URL itself is rejected.
 
@@ -52,10 +52,10 @@ Follow [Agent setup](docs/agent-setup.md) to configure MCP or REST and copy a re
 
 ## How it works
 
-1. **Create a site.** Upload static files or a folder containing a root `index.html` from the dashboard, or let an agent create it through MCP or REST. Every new site starts private and receives a stable URL.
+1. **Create a site.** Upload static files or a folder containing a root `index.html` from the dashboard, or let an agent create it through MCP or REST. Every new site starts private and receives a stable URL, on a generated hostname or a subdomain you choose.
 2. **Review the result.** Choose **Open site** to view it, or inspect its files in the dashboard. Uploaded pages run on a separate origin from the owner workspace.
 3. **Update in place.** Upload changed files, save an edit in the file workspace, or ask your agent to publish an update. Complete revisions become active atomically; the site's URL and visibility are preserved. Version checks prevent silently overwriting a concurrent update.
-4. **Control access and lifetime.** Keep the site private or explicitly make it public. Set or remove its expiration while it is live, export its files, or delete it when finished.
+4. **Control access and lifetime.** Keep the site private or explicitly make it public. Change its subdomain, set or remove its expiration while it is live, export its files, or delete it when finished.
 
 Sites start private to their owner. New sites inherit the owner's expiration preset from **Settings** unless creation supplies an explicit expiration, and a live site's expiration can be changed later. An explicit visibility change makes a site public, and it can be made private again. The application and each site's uploaded code run on separate browser origins. Owners can inspect and restore bounded revision history through the dashboard, REST and MCP. Private sharing, multiple accounts, ZIP imports and SPA fallback are outside this MVP.
 
@@ -71,18 +71,18 @@ Agent Pages treats everything an agent uploads as untrusted and every network re
 
 ## Visual tour
 
-The owner dashboard brings active sites, public/private visibility, file totals and upcoming expirations into one workspace.
+The owner dashboard brings active sites, public/private visibility, file totals, upcoming expirations and cookieless visit statistics into one workspace.
 
-![Agent Pages Overview showing four active sites, public and private counts, recent updates and an upcoming expiration](docs/screenshots/overview.png)
+![Agent Pages Overview showing five active sites, public and private counts, recent updates, an upcoming expiration and 30 days of visit statistics ranked by site](docs/screenshots/overview.png)
 
 These are screenshots of the running application with disposable demo data. The local addresses are examples, and the API key screen shows only a masked prefix.
 
 <details>
-<summary><strong>Manage a site: files, visibility, expiration and ZIP export</strong></summary>
+<summary><strong>Manage a site: subdomain, visibility, files, expiration and ZIP export</strong></summary>
 
-Select a site to see its stable URL, current version and files. Upload files or a folder, change its expiration, explicitly make it public, or export its active content as a ZIP.
+Select a site to see its stable URL, current version and files. Choose or change its subdomain, upload files or a folder, change its expiration, make it public or private, or export its active content as a ZIP. Statistics and revision history follow further down the same page.
 
-![Site detail with a private site, expiration controls, file uploads, ZIP export and the file list](docs/screenshots/sites.png)
+![Site detail of a public site served at its chosen portfolio subdomain, with the Change subdomain link, expiration, visibility, file uploads, ZIP export and the file list](docs/screenshots/sites.png)
 
 </details>
 
@@ -118,7 +118,7 @@ Open a file from the site detail, then choose **Edit file** to modify supported 
 
 Create a labeled key for each agent client and use it with MCP or REST. The full key is shown only once; the dashboard lets you revoke it later. Each key has the owner's site-management permissions. See the [agent setup guide](docs/agent-setup.md) for configuration.
 
-![API keys screen with key creation and a labeled demo key showing only its masked prefix](docs/screenshots/keys.png)
+![API keys screen with key creation and two labeled keys, for Claude Code and Codex, each showing only its masked prefix](docs/screenshots/keys.png)
 
 </details>
 
@@ -142,7 +142,7 @@ Choose two separate hostnames and point their DNS records at your reverse proxy:
 | DNS name | Purpose |
 | --- | --- |
 | `app.example.com` | Dashboard, login, REST and MCP |
-| `*.sites.example.com` | Isolated hostnames for uploaded sites |
+| `*.sites.example.com` | Isolated hostnames for uploaded sites, generated or chosen as subdomains |
 
 Replace these examples with your own domain. Configure HTTPS for the application host and a wildcard certificate for `*.sites.example.com`. Wildcard issuance requires DNS-01; the [DNS and certificate guide](docs/operations.md#dns-and-certificates) explains DNS-01 and the required proxy routes. The rest of your domain can continue serving other projects.
 
@@ -200,7 +200,7 @@ Compose runs one instance, binds port 3000 to the server's loopback interface an
 
 Route both the application hostname and the wildcard content hostnames to this same application. A proxy running on the host can use `http://127.0.0.1:3000`; a containerized proxy needs a shared Docker network and the application's container port `3000`. Its own `127.0.0.1` does not address the application container.
 
-Preserve the external `Host`, replace forwarded host/protocol headers, force HTTPS and disable proxy caching. Allow at least the configured multipart body limit, including framing, and 120 seconds for browser uploads. Follow the [reverse-proxy requirements](docs/operations.md#reverse-proxy).
+The content route must match any single label under the content domain, not only generated site hostnames, or chosen subdomains fail at the proxy. Preserve the external `Host`, replace forwarded host/protocol headers, force HTTPS and disable proxy caching. Allow at least the configured multipart body limit, including framing, and 120 seconds for browser uploads. Follow the [reverse-proxy requirements](docs/operations.md#reverse-proxy).
 
 ```sh
 curl --fail https://app.example.com/health/ready
@@ -234,7 +234,7 @@ Production requires HTTPS, an application hostname and a wildcard on one delegat
 
 - [Installation, proxy and backup operations](docs/operations.md)
 - [Agent and skill setup](docs/agent-setup.md)
-- [Owner dashboard: editing, revisions, statistics, settings, export and deletion](docs/dashboard.md)
+- [Owner dashboard: editing, revisions, subdomains, statistics, settings, export and deletion](docs/dashboard.md)
 - [Statistics and the privacy policy](docs/operations.md#statistics)
 - [REST API reference](docs/api.md)
 - [Development, tests and release publishing](docs/development.md)
