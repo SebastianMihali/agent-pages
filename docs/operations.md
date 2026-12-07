@@ -26,7 +26,7 @@ Exactly two DNS records point at the reverse proxy:
 - the application host, `app.example.com`;
 - the wildcard content host, `*.sites.example.com`.
 
-The wildcard also covers subdomains that owners choose for their sites, such as `portfolio.sites.example.com`. Choosing or changing a site subdomain needs no DNS, certificate or proxy change.
+The wildcard also covers subdomains that owners choose for their sites, such as `portfolio.sites.example.com`, so choosing or changing a site subdomain needs no DNS or certificate change. The proxy route must therefore accept any single label under the content zone, not only generated site hostnames; see [Reverse proxy](#reverse-proxy).
 
 A wildcard certificate can only be issued through the ACME DNS-01 challenge, because a single HTTP request cannot prove control of every possible subdomain the way it proves control of one host. Traefik's own reference documentation states this plainly: "wildcard certificates can only be generated through a DNS-01 challenge" ([Traefik, ACME certificate resolver reference, "Wildcard Domains"](https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/), v3.7 docs, accessed 2026-09-06). HTTP-01 cannot issue one.
 
@@ -134,13 +134,21 @@ The Compose service binds only to loopback, mounts the named `agent-pages-data` 
 docker compose down
 ```
 
-On a container hosting platform, build from the repository's `Dockerfile`, set container port `3000`, mount persistent storage at `/data`, and provide the production environment variables at runtime. Run one replica. Route the exact `APP_ORIGIN` hostname and the wildcard `*.CONTENT_BASE_DOMAIN` hostname to that same application; both routes need HTTPS, while the container itself continues to listen over HTTP on the private network. Confirm `/health/ready` before enabling traffic. Verify wildcard DNS, certificates and routing for each installation; a local image test alone does not establish them.
+On a container hosting platform, build from the repository's `Dockerfile`, set container port `3000`, mount persistent storage at `/data`, and provide the production environment variables at runtime. Run one replica. Route the exact `APP_ORIGIN` hostname and the wildcard `*.CONTENT_BASE_DOMAIN` hostname, matching any single label as described in [Reverse proxy](#reverse-proxy), to that same application; both routes need HTTPS, while the container itself continues to listen over HTTP on the private network. Confirm `/health/ready` before enabling traffic. Verify wildcard DNS, certificates and routing for each installation; a local image test alone does not establish them.
 
 When the proxy runs in a container network, connect it to port 3000 without publishing that port publicly. The image health check probes readiness using Node, so it does not depend on curl or wget in the runtime image. Configure deployment readiness against `/health/ready` on the internal host; readiness becomes successful only after the installation lock, migrations, storage recovery, and startup cleanup complete.
 
 ## Reverse proxy
 
 Route both the exact application host and `*.CONTENT_BASE_DOMAIN` to the same container. Preserve the original external `Host`, replace rather than append trusted forwarded host/protocol fields, and prevent direct public access to port 3000. When any site has [statistics](#statistics) on, the proxy must add the client address to `X-Forwarded-For` (or the header set in `CLIENT_IP_HEADER`). Reject unknown hosts at the proxy as well as in the application.
+
+The content route must match every single DNS label under `CONTENT_BASE_DOMAIN`, not only the 32-character hexadecimal generated site hostnames, because owners can serve a site at a chosen [site subdomain](api.md#site-subdomain). A route limited to generated hostnames lets those sites work while every chosen subdomain fails at the proxy. With Traefik, for example:
+
+```text
+HostRegexp(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.]sites[.]example[.]com$`)
+```
+
+If an existing installation restricts the route to generated hostnames, widen it when upgrading to a release with site subdomains. Names more than one label deep are not site hosts, and the wildcard certificate does not cover them.
 
 Terminate TLS at the proxy and force HTTPS. Disable proxy response caching for application and site responses, and pass the application's security headers through unchanged; replacing `Permissions-Policy` can block camera, microphone or geolocation on sites or expose them on the application. Do not rewrite site paths: uploaded content starts at `/` on its isolated hostname. Preserve request methods and bodies, including JSON bodies on `DELETE`, streamed multipart uploads, and POST requests to the reserved `/_agent/session` handoff. Set the proxy body limit above `MAX_MULTIPART_BODY_MB` so the configured payload plus multipart framing and headers can pass. Allow at least 120 seconds for `/web` multipart requests; `/api` keeps the application's 30-second body deadline.
 
