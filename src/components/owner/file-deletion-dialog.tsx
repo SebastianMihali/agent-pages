@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { SiteView } from '../../server/sites'
 import { Button } from '../ui/button'
+import { Dialog } from '../ui/dialog'
 import { Spinner } from '../ui/spinner'
 import { ApiFailure, isUnauthorized, isVersionConflict, messageFrom, readSiteManifest, requestJson } from './api'
 import type { Session } from './api'
@@ -38,13 +39,11 @@ export function FileDeletionDialog({ site, path, onClose, onDeleted, onReload }:
       } else setError(messageFrom(cause))
     } finally { setBusy(false) }
   }
-  return <dialog aria-label="Delete site file" className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-950/40"
-    ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal() }} onCancel={(event) => { if (busy) event.preventDefault(); else onClose() }}>
-    <h3 className="text-lg font-semibold text-slate-950">Delete file?</h3>
+  return <Dialog label="Delete site file" title="Delete file?" busy={busy} onClose={onClose}
+    actions={<><Button variant="danger" disabled={busy || !ready} onClick={() => void remove()}>{busy && <Spinner />}Delete file</Button><Button autoFocus variant="secondary" disabled={busy} onClick={onClose}>Cancel deletion</Button></>}>
     <p className="mt-2 break-all text-sm text-slate-600">Delete <strong>{path}</strong> from this site? This publishes a revision without the file.</p>
     {site.visibility === 'public' && <p className="mt-2 text-sm text-amber-800">This site is public. Changes are visible to visitors immediately.</p>}
     {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
     {authExpired && <a href="/" target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm text-blue-700 underline">Sign in in a new tab, then retry</a>}
-    <div className="mt-5 flex gap-2"><Button variant="danger" disabled={busy || !ready} onClick={() => void remove()}>{busy && <Spinner />}Delete file</Button><Button autoFocus variant="secondary" disabled={busy} onClick={onClose}>Cancel deletion</Button></div>
-  </dialog>
+  </Dialog>
 }

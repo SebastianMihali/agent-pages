@@ -3,6 +3,7 @@ import type { SiteView, ManifestEntry } from '../../server/sites'
 import { isRasterImage } from '../../shared/site-file'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { Dialog } from '../ui/dialog'
 import { Spinner } from '../ui/spinner'
 import { ApiFailure, formatBytes, formatDate, isUnauthorized, isVersionConflict, messageFrom, requestJson } from './api'
 import type { FileListResponse, RevisionListResponse, RevisionSummary, Session } from './api'
@@ -170,16 +171,14 @@ export function RevisionHistory({ site, dirty, onRestored, onUnauthorized }: {
         </> : <p className="text-sm text-slate-500">Select a revision to inspect its files.</p>}
       </div>
     </div>}
-    {command && <dialog aria-label="Confirm revision restore" className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-950/40"
-      ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal() }} onCancel={(event) => { if (restoring) event.preventDefault(); else setCommand(null) }}>
-      <h3 className="text-lg font-semibold text-slate-950">Restore revision?</h3>
+    {command && <Dialog label="Confirm revision restore" title="Restore revision?" busy={restoring} onClose={() => setCommand(null)}
+      actions={<><Button disabled={restoring || dirty} onClick={() => void restore()}>{restoring && <Spinner />}Confirm restore</Button><Button autoFocus variant="secondary" disabled={restoring} onClick={() => setCommand(null)}>Cancel</Button></>}>
       <p className="mt-2 text-sm leading-6 text-slate-600">Publish the files from {command.publishedVersion === null ? 'an earlier revision' : `v${command.publishedVersion}`} ({command.revisionId.slice(0, 8)}) as the current version of “{site.name}”? Visitors will see these files immediately if the site is public.</p>
       {dirty && <p className="mt-3 text-sm text-amber-800">Save or discard your editor draft before restoring.</p>}
       {restoreError && <div className="mt-3"><ErrorMessage>{restoreError}</ErrorMessage></div>}
       {restoreError && !authExpired && <p className="mt-2 text-xs text-slate-600">Retry this same restore to check whether it completed.</p>}
       {authExpired && <a href="/" target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm text-blue-700 underline">Sign in in a new tab, then retry</a>}
-      <div className="mt-5 flex flex-wrap gap-2"><Button disabled={restoring || dirty} onClick={() => void restore()}>{restoring && <Spinner />}Confirm restore</Button><Button autoFocus variant="secondary" disabled={restoring} onClick={() => setCommand(null)}>Cancel</Button></div>
-    </dialog>}
+    </Dialog>}
   </section>
 }
 

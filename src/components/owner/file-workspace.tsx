@@ -3,6 +3,7 @@ import type { ManifestEntry, SiteFileView, FileMutationResult } from '../../serv
 import { ArrowUpRight, ArrowLeft, ChevronRight, Columns2, X, Info, Check, Copy, Download, FileCode2, Pencil, RefreshCw, Save, Search, Trash2 } from 'lucide-react'
 import { isRasterImage } from '../../shared/site-file'
 import { Button } from '../ui/button'
+import { Dialog } from '../ui/dialog'
 import { IconButton, Tooltip } from '../ui/icon-button'
 import { Spinner } from '../ui/spinner'
 import { Input } from '../ui/input'
@@ -223,14 +224,13 @@ export function FileWorkspace({ siteId, files, hasMore, loadingMore, onLoadMore,
         </div>}
       </div>
     </div>
-    {confirmDiscard && selected && <dialog aria-label="Discard file changes" className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-950/40"
-      ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal() }} onCancel={() => setConfirmDiscard(false)}>
-      <h3 className="text-lg font-semibold text-slate-950">Discard your changes?</h3><p className="mt-2 text-sm leading-6 text-slate-500">The current saved file will be loaded. Your unsaved edits to this file will be lost.</p>
-      <div className="mt-5 flex gap-2"><Button variant="danger" onClick={() => {
+    {confirmDiscard && selected && <Dialog label="Discard file changes" title="Discard your changes?" size="md" onClose={() => setConfirmDiscard(false)}
+      actions={<><Button variant="danger" onClick={() => {
         setConfirmDiscard(false)
         setDrafts((current) => { const next = { ...current }; delete next[selected]; return next })
         void openFile(selected, true)
-      }}>Discard changes</Button><Button autoFocus variant="secondary" onClick={() => setConfirmDiscard(false)}>Keep editing</Button></div>
-    </dialog>}
+      }}>Discard changes</Button><Button autoFocus variant="secondary" onClick={() => setConfirmDiscard(false)}>Keep editing</Button></>}>
+      <p className="mt-2 text-sm leading-6 text-slate-500">The current saved file will be loaded. Your unsaved edits to this file will be lost.</p>
+    </Dialog>}
   </section>
 }

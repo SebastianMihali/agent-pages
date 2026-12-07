@@ -103,8 +103,11 @@ test('the owner default applies to new sites and site expiration can be removed'
   await expect(metric).not.toContainText('Never')
 
   await page.getByRole('button', { name: 'Change expiration' }).click()
-  await page.getByLabel('Site expiration').selectOption('never')
-  await page.getByRole('button', { name: 'Save expiration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change expiration' })
+  await expect(dialog).toContainText(name)
+  await dialog.getByRole('radio', { name: /^Never/ }).check()
+  await dialog.getByRole('button', { name: 'Save expiration' }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(metric).toContainText('Never')
 })
 

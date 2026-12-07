@@ -75,7 +75,10 @@ test('private content opens for its owner with static assets and explicit visibi
     expect(await stale.json()).toMatchObject({ error: { code: 'VERSION_CONFLICT', retryable: false } })
 
     await page.getByRole('button', { name: 'Make public' }).click()
-    await page.getByRole('button', { name: 'Confirm public access' }).click()
+    const confirmPublic = page.getByRole('dialog', { name: 'Confirm public access' })
+    await expect(confirmPublic).toContainText(site.url)
+    await confirmPublic.getByRole('button', { name: 'Make site public' }).click()
+    await expect(confirmPublic).toHaveCount(0)
     await expect(page.getByText('Public', { exact: true })).toBeVisible()
     for (const path of ['/', '/guide/', '/assets/site.css', '/assets/site.js', '/assets/mark.svg', '/assets/test-font.woff']) {
       expect((await anonymous.request.get(`${site.url}${path}`)).status(), `public anonymous GET ${path}`).toBe(200)
