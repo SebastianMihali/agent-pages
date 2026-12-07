@@ -31,7 +31,10 @@ The API is currently unversioned under `/api`. Clients should use the documented
 | `POST` | `/api/sites/:siteId/restore` | Restore body | Site-mutation receipt |
 | `PUT` | `/api/sites/:siteId/visibility` | Visibility body | Site-mutation receipt |
 | `PUT` | `/api/sites/:siteId/expiration` | Expiration body | Site-mutation receipt |
+| `PUT` | `/api/sites/:siteId/analytics` | Statistics body | Site-mutation receipt |
 | `GET` | `/api/sites/:siteId/export` | None | ZIP of the current revision |
+| `GET` | `/api/sites/:siteId/stats?days=` | `days` 1–365, default 30 | Site statistics |
+| `GET` | `/api/stats?days=` | `days` 1–365, default 30 | Statistics for every active site |
 | `DELETE` | `/api/sites/:siteId` | Delete body | Delete receipt |
 
 Mutation routes reject query parameters. Duplicate query keys and caller-supplied identity fields are rejected. Cursors are opaque and scoped to the owner and resource; send them back unchanged. When paging files, keep using the response's `revisionId` so every page comes from one immutable revision.
@@ -45,6 +48,7 @@ A site has this shape:
   "id": "0123456789abcdef0123456789abcdef",
   "name": "Product preview",
   "visibility": "private",
+  "analytics": false,
   "version": 1,
   "revisionId": "fedcba9876543210fedcba9876543210",
   "url": "https://0123456789abcdef0123456789abcdef.sites.example.com",
@@ -87,7 +91,7 @@ The result is a site-mutation receipt. Restoring a previous revision reactivates
 
 ## Create a private site
 
-New sites are always private. The trimmed site name must contain 1–100 characters, and the root `index.html` is required. `expiresInSeconds` may be 60 through 2,592,000, or `null` for no expiration. Omit it to use the owner's default.
+New sites are always private. The trimmed site name must contain 1–100 characters, and the root `index.html` is required. `expiresInSeconds` may be 60 through 2,592,000, or `null` for no expiration. Omit it to use the owner's default. `analytics` turns [statistics](#statistics) on or off for the site; it defaults to `false`.
 
 ```sh
 curl --fail-with-body https://app.example.com/api/sites \
@@ -111,6 +115,7 @@ The response is a create receipt:
     "id": "0123456789abcdef0123456789abcdef",
     "name": "Product preview",
     "visibility": "private",
+    "analytics": false,
     "version": 1,
     "revisionId": "fedcba9876543210fedcba9876543210",
     "url": "https://0123456789abcdef0123456789abcdef.sites.example.com",
@@ -199,7 +204,7 @@ curl --fail-with-body \
 
 The default size limits are 100 files per batch, 20 MiB per file and 25 MiB per multipart body; operators may change them. The API has a fixed 30-second multipart receive deadline.
 
-## Visibility, expiration and deletion
+## Visibility, expiration, statistics and deletion
 
 These bodies all require the current site version and a fresh operation ID:
 
@@ -211,13 +216,44 @@ These bodies all require the current site version and a fresh operation ID:
 {"operationId":"66666666-6666-4666-8666-666666666666","expectedVersion":4,"expiresInSeconds":86400}
 ```
 
-Send them to the visibility and expiration routes respectively. Use `"visibility": "private"` to revoke subsequent anonymous access. Use `"expiresInSeconds": null` to remove expiration from a live site. Expiration is terminal: the public content hostname returns 404, and authenticated content reads and ordinary mutations return `SITE_EXPIRED`. Owner metadata remains available until reclamation, and the owner may still delete the expired site.
+```json
+{"operationId":"99999999-9999-4999-8999-999999999999","expectedVersion":5,"analytics":true}
+```
+
+Send them to the visibility, expiration and analytics routes respectively. Use `"visibility": "private"` to revoke subsequent anonymous access. Use `"expiresInSeconds": null` to remove expiration from a live site. Expiration is terminal: the public content hostname returns 404, and authenticated content reads and ordinary mutations return `SITE_EXPIRED`. Owner metadata remains available until reclamation, and the owner may still delete the expired site.
 
 Delete a whole site with `DELETE /api/sites/:siteId` and this body:
 
 ```json
 {"operationId":"77777777-7777-4777-8777-777777777777","expectedVersion":5}
 ```
+
+## Statistics
+
+The server counts visits to **public** sites that have statistics turned on, without cookies, scripts or stored IP addresses; see [statistics](operations.md#statistics) for what is collected. Statistics are off for new sites unless `analytics` is set at creation; change them with `PUT /api/sites/:siteId/analytics`. Private sites are never measured. `GET /api/sites/:siteId/stats` reports one site, including an expired site until reclamation. `GET /api/stats` reports every active site of the owner and adds a per-site ranking. Both cover the last `days` UTC days, ending today:
+
+```json
+{
+  "collecting": true,
+  "site": { "id": "0123456789abcdef0123456789abcdef", "name": "Product preview" },
+  "days": 7,
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "totals": { "pageviews": 42, "visitors": 17, "notFound": 3 },
+  "daily": [{ "date": "2026-12-01", "pageviews": 5, "visitors": 2, "notFound": 0 }],
+  "top": {
+    "page": [{ "value": "/pricing/", "pageviews": 12, "visitors": 9 }],
+    "referrer": [{ "value": "news.example.org", "pageviews": 4, "visitors": 4 }],
+    "country": [{ "value": "IT", "pageviews": 20, "visitors": 8 }],
+    "browser": [], "os": [], "device": [], "language": []
+  },
+  "sites": []
+}
+```
+
+`daily` has one entry per day in the range, including days without visits; it is shortened here. A page view is a successful top-level navigation to an HTML file; `notFound` counts navigations that returned 404. A visitor is counted at most once per site and UTC day, so `totals.visitors` is the sum of daily visitors, not the number of distinct people over the range, and the installation total adds up visitors per site. `top` lists at most 10 values per dimension, ordered by visitors: `page` is the requested path without its query string, `referrer` the referring host without `www.`, `country` an ISO 3166-1 alpha-2 code, `browser` and `os` family names without versions, `device` one of `desktop`, `mobile`, `tablet` or `tv`, and `language` the visitor's preferred primary language subtag. Values beyond 100 per site, day and dimension are grouped as `(other)`. For `/api/stats`, `site` is `null` and `sites` lists up to 50 sites with visits, busiest first, as `{ "siteId", "name", "pageviews", "visitors" }`.
+
+`collecting` says whether new visits are being counted: for one site, it is public, live and has statistics on; for `/api/stats`, at least one site is. Turning statistics off or making a site private stops counting and keeps the statistics stored earlier. The same reports are available as MCP `get_site_stats`, with an optional `siteId`, and the switch as MCP `set_site_analytics`.
 
 ## Concurrency and idempotency
 

@@ -4,6 +4,7 @@ import { openDatabase } from './db'
 import { createAuth } from './auth'
 import { createSiteModule } from './sites'
 import { createAccess } from './access'
+import { createAnalytics } from './analytics'
 import { createAdmission } from './admission'
 import { logFailure } from './errors'
 
@@ -21,6 +22,7 @@ async function initialize() {
     const auth = createAuth(db, config, config.authLimits)
     const sites = await createSiteModule(config, db)
     const access = createAccess(db, auth, sites)
+    const analytics = await createAnalytics(config, db, sites)
     const admit = createAdmission(config.limits.maxConcurrentMutations + config.limits.maxQueuedMutations)
     await sites.recover()
     let closing = false
@@ -35,12 +37,13 @@ async function initialize() {
         .finally(() => { cleanup = undefined })
     }, 60_000)
     timer.unref()
-    return { config, auth, sites, access, admit, ready: () => !closing,
+    return { config, auth, sites, access, analytics, admit, ready: () => !closing,
       async close() {
         if (closing) return
         closing = true
         clearInterval(timer)
         await cleanup
+        analytics.close()
         await sites.close()
         db!.close()
         await lock.release()

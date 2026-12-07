@@ -20,6 +20,7 @@ import {
   requestJson,
 } from './api'
 import { ErrorMessage } from './error-message'
+import { StatsPanel } from './stats-view'
 
 export function OverviewSection({ onSelectSite, onUnauthorized }: {
   onSelectSite: (siteId: string) => void
@@ -123,6 +124,7 @@ export function OverviewSection({ onSelectSite, onUnauthorized }: {
               />
             </div>
           )}
+          <StatsPanel className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm" onSelectSite={onSelectSite} onUnauthorized={onUnauthorized} />
         </div>
       ) : null}
     </section>

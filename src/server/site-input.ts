@@ -14,7 +14,7 @@ export function siteInputSchemas(config: AppConfig) {
   const expiresInSeconds = z.number().int().min(60).max(2592000).nullable()
   return {
     create: z.strictObject({ operationId, name: z.string().trim().min(1).max(100), files,
-      expiresInSeconds: expiresInSeconds.optional() }),
+      expiresInSeconds: expiresInSeconds.optional(), analytics: z.boolean().optional() }),
     list: z.strictObject({ cursor, limit: z.number().int().min(1).max(50).optional() }),
     get: z.strictObject({ siteId }),
     revisions: z.strictObject({ siteId }),
@@ -25,7 +25,9 @@ export function siteInputSchemas(config: AppConfig) {
     deleteFiles: z.strictObject({ operationId, expectedVersion, paths: z.array(path).min(1).max(config.limits.maxBatchFiles) }),
     visibility: z.strictObject({ operationId, expectedVersion, visibility: z.enum(['private', 'public']) }),
     expiration: z.strictObject({ operationId, expectedVersion, expiresInSeconds }),
+    analytics: z.strictObject({ operationId, expectedVersion, analytics: z.boolean() }),
     delete: z.strictObject({ operationId, expectedVersion }),
+    stats: z.strictObject({ siteId: siteId.optional(), days: z.number().int().min(1).max(365).optional() }),
   }
 }
 

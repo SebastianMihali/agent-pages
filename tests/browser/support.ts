@@ -72,3 +72,12 @@ export async function uploadFont(request: APIRequestContext, key: string, site: 
 export function bearer(key: string) {
   return { authorization: `Bearer ${key}` }
 }
+
+/** The installation permits 10 active keys; specs that issue one revoke it when done. */
+export async function revokeTestKey(page: Page, label: string) {
+  await page.getByRole('button', { name: 'API keys', exact: true }).click()
+  const row = page.getByText(label, { exact: true }).locator('..').locator('..')
+  await row.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await row.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+}

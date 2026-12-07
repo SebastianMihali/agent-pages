@@ -9,6 +9,7 @@ import { openDatabase } from './db'
 import { createMcpHandler } from './mcp'
 import { registerSiteTools } from './mcp-tools'
 import { createSiteModule } from './sites'
+import { createAnalytics } from './analytics'
 
 const dispose: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of dispose.splice(0)) await close() })
@@ -20,15 +21,16 @@ async function fixture(overrides: Record<string, string> = {}) {
   const db = openDatabase(dataDir)
   const auth = createAuth(db, config)
   const sites = await createSiteModule(config, db)
-  dispose.push(async () => { await sites.close(); db.close(); await rm(dataDir, { recursive: true, force: true }) })
+  const analytics = await createAnalytics(config, db, sites)
+  dispose.push(async () => { analytics.close(); await sites.close(); db.close(); await rm(dataDir, { recursive: true, force: true }) })
   const key = auth.createKey({ ownerId: auth.ownerId }, 'Fixture').key
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
-  const handle = createMcpHandler(config, { authenticate: auth.readBearer, register: (server, principal) => registerSiteTools(server, principal, sites, config) })
+  const handle = createMcpHandler(config, { authenticate: auth.readBearer, register: (server, principal) => registerSiteTools(server, principal, sites, config, analytics) })
   const rpc = async (method: string, params?: unknown) => (await handle(new Request(`${config.appOrigin}/mcp`, {
     method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   }))).json()
   const call = async (name: string, args: unknown) => (await rpc('tools/call', { name, arguments: args })).result
-  return { config, auth, sites, headers, api: createApiHandler(config, auth, sites), rpc, call }
+  return { config, auth, sites, headers, api: createApiHandler(config, auth, sites, analytics), rpc, call }
 }
 
 describe('site tools through the official MCP HTTP transport', () => {
@@ -36,8 +38,8 @@ describe('site tools through the official MCP HTTP transport', () => {
     const { config, headers, api, rpc, call } = await fixture()
     const discovery = await rpc('tools/list')
     expect(discovery.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
-      'create_site', 'delete_files', 'delete_site', 'get_site', 'list_files', 'list_site_revisions', 'list_sites', 'read_file',
-      'restore_site_revision', 'set_site_expiration', 'set_site_visibility', 'write_files',
+      'create_site', 'delete_files', 'delete_site', 'get_site', 'get_site_stats', 'list_files', 'list_site_revisions', 'list_sites', 'read_file',
+      'restore_site_revision', 'set_site_analytics', 'set_site_expiration', 'set_site_visibility', 'write_files',
     ])
     expect(discovery.result.tools.find((tool: { name: string }) => tool.name === 'set_site_expiration').annotations)
       .toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true })
@@ -50,6 +52,21 @@ describe('site tools through the official MCP HTTP transport', () => {
     expect((await call('list_sites', {})).structuredContent.sites).toHaveLength(1)
     expect((await call('read_file', { siteId: created.site.id, path: 'index.html' })).structuredContent)
       .toMatchObject({ path: 'index.html', content: 'private text', sizeBytes: 12 })
+  })
+
+  it('reads site and installation statistics as a read-only tool', async () => {
+    const { call, rpc } = await fixture()
+    const tool = (await rpc('tools/list')).result.tools.find((entry: { name: string }) => entry.name === 'get_site_stats')
+    expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false })
+    const created = (await call('create_site', { operationId: crypto.randomUUID(), name: 'MCP stats', analytics: true,
+      files: [{ path: 'index.html', content: 'measured' }] })).structuredContent
+    expect(created.site.analytics).toBe(true)
+    const off = await call('set_site_analytics', { siteId: created.site.id, operationId: crypto.randomUUID(), expectedVersion: 1, analytics: false })
+    expect(off.structuredContent.site).toMatchObject({ analytics: false, version: 2 })
+    expect((await call('get_site_stats', { siteId: created.site.id, days: 7 })).structuredContent)
+      .toMatchObject({ collecting: false, site: { id: created.site.id }, days: 7, totals: { pageviews: 0, visitors: 0, notFound: 0 } })
+    expect((await call('get_site_stats', {})).structuredContent).toMatchObject({ site: null, days: 30, sites: [] })
+    expect((await call('get_site_stats', { days: 0 })).isError).toBe(true)
   })
 
   it('lists and restores history across MCP and REST using the same receipt', async () => {

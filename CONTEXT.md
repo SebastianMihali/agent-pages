@@ -48,6 +48,14 @@ _Avoid_: Owner when referring to installation administration
 A person viewing a site's published content. Permission to view a site does not grant permission to manage it.
 _Avoid_: User when the viewing role matters
 
+**Page view**:
+A visitor's top-level navigation to an HTML page of a public site that returned the page. Asset requests, redirects and 404s are not page views.
+_Avoid_: Hit, request
+
+**Daily visitor**:
+A visitor recognized within one site and one UTC day without cookies. The same person on another day or site is another daily visitor.
+_Avoid_: Unique visitor or user over periods longer than a day
+
 **Private site**:
 A site whose pages and assets are visible only to its authenticated owner. Every newly created site is private.
 _Avoid_: Unlisted site, private URL, password-shared site

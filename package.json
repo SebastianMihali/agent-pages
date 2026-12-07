@@ -19,7 +19,8 @@
     "test:browser": "playwright test",
     "test:browser:dev": "playwright test --config playwright.development.config.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "admin:password-hash": "node scripts/password-hash.ts"
+    "admin:password-hash": "node scripts/password-hash.ts",
+    "geoip:download": "node scripts/download-geoip.ts .data/geoip/dbip-country-lite.mmdb"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.0",
@@ -36,11 +37,14 @@
     "@tanstack/react-router": "1.170.32",
     "@tanstack/react-start": "1.168.49",
     "better-sqlite3": "13.0.3",
+    "bowser": "2.15.0",
     "busboy": "1.6.0",
     "clsx": "2.1.1",
     "codemirror": "6.0.2",
     "fs-ext": "2.1.1",
+    "isbot": "5.2.3",
     "lucide-react": "1.41.0",
+    "maxmind": "5.0.9",
     "mime-types": "3.0.2",
     "nitro": "3.0.260610-beta",
     "react": "19.2.8",

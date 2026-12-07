@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { AppConfig } from './config'
 import type { SiteModule } from './sites'
 import type { Access } from './access'
+import type { Analytics } from './analytics'
 import { localReturnPath } from './access'
 import { readBody, readJson } from './body'
 import { DomainError, errorResponse, requireOrigin } from './errors'
@@ -27,12 +28,13 @@ function postForm(action: string, fields: Record<string, string>) {
   } })
 }
 
-export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: SiteModule, access: Access) {
+export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: SiteModule, access: Access, analytics?: Analytics) {
   const schemas = siteInputSchemas(config)
   const deletion = schemas.delete.extend({ csrfToken: z.string().max(128) })
   const fileDeletion = schemas.deleteFiles.extend({ csrfToken: z.string().max(128) })
   const visibility = schemas.visibility.extend({ csrfToken: z.string().max(128) })
   const expiration = schemas.expiration.extend({ csrfToken: z.string().max(128) })
+  const analyticsToggle = schemas.analytics.extend({ csrfToken: z.string().max(128) })
   const restore = schemas.restore.extend({ csrfToken: z.string().max(128) })
   const fileRead = schemas.read.extend({ mode: z.enum(['download', 'preview']).optional() })
     .refine((input) => !input.revisionId || input.mode !== undefined)
@@ -41,14 +43,15 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
     defaultExpiresInSeconds: z.number().int().refine((value) => allowedDefaultExpiresInSeconds.has(value)).nullable() })
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url)
-    const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|export|revisions|restore))?)?$/.exec(url.pathname)
+    const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|analytics|export|revisions|restore|stats))?)?$/.exec(url.pathname)
     const overview = url.pathname === '/web/overview'
+    const stats = analytics && (url.pathname === '/web/stats' || web?.[2] === 'stats')
     const ownerSettings = url.pathname === '/web/settings'
     const opening = /^\/sites\/([a-f0-9]{32})\/open$/.exec(url.pathname)
-    if (!web && !opening && !ownerSettings && !overview) return null
+    if (!web && !opening && !ownerSettings && !overview && !stats) return null
     try {
       const sessionToken = readCookie(request, cookieNames(config).session)
-      if (overview || web?.[2] === 'file' || web?.[2] === 'revisions' || web?.[2] === 'restore') {
+      if (overview || stats || web?.[2] === 'file' || web?.[2] === 'revisions' || web?.[2] === 'restore') {
         requireOrigin(request, config.appOrigin, request.method !== 'GET')
         const fetchSite = request.headers.get('sec-fetch-site')
         if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') throw new DomainError('UNAUTHENTICATED', 'Request origin is not permitted')
@@ -127,6 +130,12 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         return json(await sites.restoreRevision(session, { siteId: web![1], revisionId: input.revisionId,
           operationId: input.operationId, expectedVersion: input.expectedVersion }))
       }
+      if (stats) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
+        const query: Record<string, unknown> = Object.fromEntries(url.searchParams)
+        if (typeof query.days === 'string' && /^\d+$/.test(query.days)) query.days = Number(query.days)
+        return json(await analytics.getStats(session, parseInput(schemas.stats, { ...query, ...(web ? { siteId: web[1] } : {}) })))
+      }
       if (overview) {
         if (url.search) throw new DomainError('INVALID_INPUT', 'Overview accepts no query parameters')
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
@@ -161,7 +170,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         return json(await sites.editFile(session, { siteId, operationId: input.operationId, expectedVersion: input.expectedVersion,
           path: input.path, content: input.content }))
       }
-      if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration') {
+      if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration' && action !== 'analytics') {
         const query: Record<string, unknown> = Object.fromEntries(url.searchParams)
         if (query.limit !== undefined) query.limit = Number(query.limit)
         if (!siteId) return json(await sites.listSites(session, parseInput(schemas.list, query)))
@@ -185,6 +194,12 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
         return json(await sites.setExpiration(session, { operationId: input.operationId,
           expectedVersion: input.expectedVersion, expiresInSeconds: input.expiresInSeconds, siteId }))
+      }
+      if (request.method === 'POST' && action === 'analytics') {
+        const input = parseInput(analyticsToggle, await readJson(request, 4096))
+        auth.verifySessionCsrf(sessionToken, input.csrfToken)
+        return json(await sites.setAnalytics(session, { operationId: input.operationId,
+          expectedVersion: input.expectedVersion, analytics: input.analytics, siteId }))
       }
       return new Response(null, { status: 405 })
     } catch (error) { return errorResponse(error) }

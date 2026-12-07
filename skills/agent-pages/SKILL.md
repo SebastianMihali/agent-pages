@@ -27,6 +27,10 @@ Use `set_site_expiration` with the current version and a fresh operation ID to e
 
 Use `delete_site` for a requested whole-site deletion, with its current version and a fresh operation ID. A successful tombstone makes the site inaccessible immediately; `cleanupPending` describes disk reclamation at the time of that result. Retrying that operation returns its original receipt even after cleanup.
 
+## Statistics
+
+Use `get_site_stats` when the user asks how a site is doing. Pass `siteId` for one site, or omit it for all active sites, and `days` from 1 to 365 (default 30). Only public sites with statistics turned on are measured; `collecting` says whether new visits are being counted. Statistics are off for new sites. Turn them on with `set_site_analytics` (or `analytics: true` in `create_site`) only when the user asks. Visitors are counted once per site and UTC day, so the visitor total of a range is a sum of daily visitors, not distinct people. Report the numbers as given; do not infer individual behavior from them.
+
 ## Constraints and completion
 
 Paths are relative POSIX names: no hidden segments, traversal, backslashes, literal percent signs or top-level `_agent`. Supported static files are HTML, CSS, JS, JSON, common images/fonts, text and Markdown, XML, web manifests, source maps and PDF. The MVP has no ZIP upload, server execution, SPA fallback or shared private access. Site pages may use the camera, microphone and geolocation on their own origin after the visitor accepts the browser prompt; they cannot be embedded in other pages.

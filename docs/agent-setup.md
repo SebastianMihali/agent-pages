@@ -77,6 +77,8 @@ Claude Code also supports `claude mcp add --transport http --scope project`, but
 | `write_files`, `delete_files` | Atomically update one complete site revision. |
 | `set_site_visibility` | Explicitly make a site public or private. |
 | `set_site_expiration` | Set, replace or remove an expiration. |
+| `set_site_analytics` | Turn cookieless visit statistics on or off for a site. |
+| `get_site_stats` | Read statistics for one site or for every active site. |
 | `delete_site` | Delete a site and deny new reads immediately. |
 
 All mutations require a fresh UUID `operationId`. Mutations of an existing site also require its current `expectedVersion`. Retry a lost response with the identical operation ID and input; reconcile a `VERSION_CONFLICT` by reading current state before issuing a new operation. The bundled [Agent Pages skill](../skills/agent-pages/SKILL.md) gives agents the complete workflow.
