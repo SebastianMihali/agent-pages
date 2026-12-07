@@ -10,6 +10,10 @@ Saving publishes immediately at the existing URL and preserves visibility. Draft
 
 Revision history in the site detail lets the owner inspect retained files and confirm a restore. The default retains five previous revisions in addition to the active one, subject to storage capacity. Restoration preserves the site's URL, visibility and expiration while advancing its version. The overview shows retained history separately from active content. See [revision history and restoration](api.md#revision-history-and-restoration) for the API and [recovery and capacity](operations.md#recovery-and-capacity) for storage policy.
 
+## Site subdomain
+
+A new site can get an optional **Subdomain** in the New site dialog, for example `portfolio`, which serves it at `portfolio.<content domain>` instead of a generated address. The field previews the resulting address and applies the same rules as the server: lowercase letters, digits and hyphens, at most 63 characters. In site detail, **Choose subdomain** or **Change subdomain** next to the URL sets, changes or clears it. Changing or clearing a subdomain warns that old links stop working, another site may take the old name, and visitors lose data their browser stored for the old address. The generated address keeps redirecting to the current subdomain. See [site subdomains](api.md#site-subdomain) for the API.
+
 ## Export and delete a site
 
 In site detail, choose **Export ZIP** to download the active revision, including nested pages and binary assets. The same download is available through `GET /api/sites/:siteId/export` with your bearer API key; browser sessions use the dedicated dashboard route. Export requires owner authentication even for public sites.

@@ -31,6 +31,7 @@ The API is currently unversioned under `/api`. Clients should use the documented
 | `POST` | `/api/sites/:siteId/restore` | Restore body | Site-mutation receipt |
 | `PUT` | `/api/sites/:siteId/visibility` | Visibility body | Site-mutation receipt |
 | `PUT` | `/api/sites/:siteId/expiration` | Expiration body | Site-mutation receipt |
+| `PUT` | `/api/sites/:siteId/subdomain` | Subdomain body | Site-mutation receipt |
 | `GET` | `/api/sites/:siteId/export` | None | ZIP of the current revision |
 | `DELETE` | `/api/sites/:siteId` | Delete body | Delete receipt |
 
@@ -47,6 +48,7 @@ A site has this shape:
   "visibility": "private",
   "version": 1,
   "revisionId": "fedcba9876543210fedcba9876543210",
+  "subdomain": null,
   "url": "https://0123456789abcdef0123456789abcdef.sites.example.com",
   "openUrl": "https://app.example.com/sites/0123456789abcdef0123456789abcdef/open",
   "createdAt": "2026-09-17T10:00:00.000Z",
@@ -57,9 +59,11 @@ A site has this shape:
 }
 ```
 
+`url` is the site's canonical visitor origin: `https://<subdomain>.<content domain>` when `subdomain` is set, otherwise the generated host shown above. `openUrl` always uses the site ID.
+
 Every successful mutation includes the caller's `operationId` and `operationExpiresAt`, the deadline for exact replay. Create and site-mutation receipts contain `site`. File-mutation receipts also contain sorted `changedPaths` and `deletedPaths`. A delete receipt contains `siteId`, the final `version`, `deleted: true` and `cleanupPending`.
 
-Creation starts at version 1. A mutation that changes state advances the site version by one. A no-op returns a receipt without advancing it. `GET /api/sites/:siteId` returns the version at the root as `version`; mutation receipts return it as `site.version`. Updating files preserves the site ID, URL, visibility and expiration.
+Creation starts at version 1. A mutation that changes state advances the site version by one. A no-op returns a receipt without advancing it. `GET /api/sites/:siteId` returns the version at the root as `version`; mutation receipts return it as `site.version`. Updating files preserves the site ID, URL, subdomain, visibility and expiration.
 
 ## Revision history and restoration
 
@@ -87,7 +91,7 @@ The result is a site-mutation receipt. Restoring a previous revision reactivates
 
 ## Create a private site
 
-New sites are always private. The trimmed site name must contain 1–100 characters, and the root `index.html` is required. `expiresInSeconds` may be 60 through 2,592,000, or `null` for no expiration. Omit it to use the owner's default.
+New sites are always private. The trimmed site name must contain 1–100 characters, and the root `index.html` is required. `expiresInSeconds` may be 60 through 2,592,000, or `null` for no expiration. Omit it to use the owner's default. The optional `subdomain` serves the site at that label; see [site subdomain](#site-subdomain). Omit it or send `null` to use the generated host.
 
 ```sh
 curl --fail-with-body https://app.example.com/api/sites \
@@ -113,6 +117,7 @@ The response is a create receipt:
     "visibility": "private",
     "version": 1,
     "revisionId": "fedcba9876543210fedcba9876543210",
+    "subdomain": null,
     "url": "https://0123456789abcdef0123456789abcdef.sites.example.com",
     "openUrl": "https://app.example.com/sites/0123456789abcdef0123456789abcdef/open",
     "createdAt": "2026-09-17T10:00:00.000Z",
@@ -219,6 +224,18 @@ Delete a whole site with `DELETE /api/sites/:siteId` and this body:
 {"operationId":"77777777-7777-4777-8777-777777777777","expectedVersion":5}
 ```
 
+## Site subdomain
+
+Send this body to `PUT /api/sites/:siteId/subdomain` to serve a site at `https://docs.sites.example.com`:
+
+```json
+{"operationId":"88888888-8888-4888-8888-888888888888","expectedVersion":6,"subdomain":"docs"}
+```
+
+A subdomain is one DNS label of 1–63 lowercase letters, digits or hyphens, without a leading or trailing hyphen. Uppercase input is lowercased. Labels with hyphens in the third and fourth positions (such as `xn--`) and labels of 32 hexadecimal characters are rejected with `INVALID_INPUT`. Send `"subdomain": null` to return to the generated host. A change advances the version; sending the current value is a no-op. The same field is accepted when creating a site, including in a multipart manifest.
+
+Only one live site can hold a subdomain. Another live site's name returns `SUBDOMAIN_TAKEN` (409) and changes nothing; a create with a taken name creates no site. Renaming, deleting or expiring a site releases its subdomain immediately, and any site may then claim it. The old name returns 404 rather than redirecting. While a subdomain is set, `GET` and `HEAD` requests to the generated host redirect with `308` to the same path and query on the subdomain. Chosen names are guessable: anyone can tell that a private site exists at a subdomain, although its content stays private. The same operation is available as MCP `set_site_subdomain`.
+
 ## Concurrency and idempotency
 
 Read `site.version` immediately before an existing-site mutation and send it as `expectedVersion`. On `VERSION_CONFLICT`, fetch current metadata, reconcile the intended change, and issue a new command with a new operation ID.
@@ -252,7 +269,7 @@ Errors are JSON and include a correlation ID:
 | `400` | `INVALID_INPUT`, `INVALID_PATH` |
 | `401` | `UNAUTHENTICATED` |
 | `404` | `NOT_FOUND` |
-| `409` | `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `REVISION_UNAVAILABLE`, `QUOTA_EXCEEDED` |
+| `409` | `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `REVISION_UNAVAILABLE`, `QUOTA_EXCEEDED`, `SUBDOMAIN_TAKEN` |
 | `410` | `SITE_EXPIRED` |
 | `413` | `PAYLOAD_TOO_LARGE` |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` |

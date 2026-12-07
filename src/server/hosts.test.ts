@@ -20,6 +20,7 @@ describe('HTTP host isolation', () => {
   it('dispatches the application and one exact content host separately', async () => {
     expect(await (await handle(new Request('https://app.example.com/'))).text()).toBe('application')
     expect(await (await handle(new Request(`https://${siteId}.sites.example.com/`))).text()).toBe(`site:${siteId}`)
+    expect(await (await handle(new Request('https://Portfolio.sites.example.com/'))).text()).toBe('site:portfolio')
     expect((await handle(new Request('https://evil.example.com/'))).status).toBe(404)
   })
   it('rejects conflicting Host authority even when a fetch adapter used forwarded headers', async () => {
@@ -31,6 +32,9 @@ describe('HTTP host isolation', () => {
   it.each([
     `https://${siteId}.sites.example.com.evil.com/`,
     `https://nested.${siteId}.sites.example.com/`,
+    'https://blog.portfolio.sites.example.com/',
+    'https://xn--80ak6aa92e.sites.example.com/',
+    'https://-site.sites.example.com/',
     'https://app.example.com:8443/',
     'https://app.example.com./',
     'https://sites.example.com/',

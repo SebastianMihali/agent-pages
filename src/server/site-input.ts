@@ -12,9 +12,11 @@ export function siteInputSchemas(config: AppConfig) {
   const revisionIdValue = z.string().regex(/^[a-f0-9]{32}$/)
   const revisionId = revisionIdValue.optional()
   const expiresInSeconds = z.number().int().min(60).max(2592000).nullable()
+  // The site module applies the subdomain rules and explains a rejected label.
+  const subdomain = z.string().max(63).nullable()
   return {
     create: z.strictObject({ operationId, name: z.string().trim().min(1).max(100), files,
-      expiresInSeconds: expiresInSeconds.optional() }),
+      expiresInSeconds: expiresInSeconds.optional(), subdomain: subdomain.optional() }),
     list: z.strictObject({ cursor, limit: z.number().int().min(1).max(50).optional() }),
     get: z.strictObject({ siteId }),
     revisions: z.strictObject({ siteId }),
@@ -25,6 +27,7 @@ export function siteInputSchemas(config: AppConfig) {
     deleteFiles: z.strictObject({ operationId, expectedVersion, paths: z.array(path).min(1).max(config.limits.maxBatchFiles) }),
     visibility: z.strictObject({ operationId, expectedVersion, visibility: z.enum(['private', 'public']) }),
     expiration: z.strictObject({ operationId, expectedVersion, expiresInSeconds }),
+    subdomain: z.strictObject({ operationId, expectedVersion, subdomain }),
     delete: z.strictObject({ operationId, expectedVersion }),
   }
 }

@@ -29,6 +29,7 @@ import { PublicationDialog, PublicationPicker } from './publication-dialog'
 import type { PickedFile } from './publication-dialog'
 import { FileDeletionDialog } from './file-deletion-dialog'
 import { RevisionHistory } from './revision-history'
+import { SubdomainDialog } from './subdomain-dialog'
 
 export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSite, onUnauthorized, onDirtyChange, editorOpen, initialFile, onOpenEditor, onManageKeys }: {
   editorOpen: boolean
@@ -270,6 +271,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   const [deleteCommand, setDeleteCommand] = useState<{ operationId: string; expectedVersion: number } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [confirmPublic, setConfirmPublic] = useState(false)
+  const [editingSubdomain, setEditingSubdomain] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadDetail = useCallback(async () => {
@@ -406,7 +408,13 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
               <h2 className="truncate text-xl font-semibold tracking-[-0.025em] text-slate-950">{site.name}</h2>
               <Badge tone={site.visibility}>{site.visibility === 'public' ? 'Public' : 'Private'}</Badge>
             </div>
-            <p className="mt-2 truncate font-mono text-xs text-slate-400">{site.url}</p>
+            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <p className="min-w-0 truncate font-mono text-xs text-slate-400">{site.url}</p>
+              {!expired && <button className="text-xs font-medium text-blue-700 hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:text-slate-400"
+                disabled={!settings || editorDirty || deleting || deleteCommand !== null} onClick={() => setEditingSubdomain(true)} type="button">
+                {site.subdomain ? 'Change subdomain' : 'Choose subdomain'}
+              </button>}
+            </div>
           </div>
           <a
             className="inline-flex h-10 shrink-0 items-center justify-center gap-2 self-start rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 focus-visible:ring-offset-2"
@@ -518,6 +526,10 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
           {fileCursor && <div className="border-t border-slate-100 p-3"><Button variant="ghost" size="small" disabled={loadingFiles} onClick={() => void loadMoreFiles()}>{loadingFiles && <Spinner />}Load more files</Button></div>}
         </section><p className="mt-2 text-xs text-slate-500">index.html is required and cannot be deleted.</p></PublicationPicker>}
         {publicationDialogs}
+        {editingSubdomain && settings && <SubdomainDialog site={site} csrfToken={csrfToken} contentOrigin={settings.contentOrigin}
+          onClose={() => setEditingSubdomain(false)} onUnauthorized={onUnauthorized}
+          onReload={async () => { await Promise.all([loadDetail(), onChanged()]) }}
+          onSaved={async () => { setEditingSubdomain(false); await Promise.all([loadDetail(), onChanged()]) }} />}
 
       </div>
       {!expired && <RevisionHistory site={site} dirty={editorDirty} onRestored={async () => { await Promise.all([loadDetail(), onChanged()]) }} onUnauthorized={onUnauthorized} />}

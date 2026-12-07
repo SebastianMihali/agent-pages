@@ -43,7 +43,7 @@ export function registerSiteTools(server: McpServer, principal: Principal, sites
   const schemas = siteInputSchemas(config)
   const siteId = schemas.get.shape.siteId
   server.registerTool('create_site', {
-    description: 'Create a private static site. The operationId UUID makes retries safe within the returned operation receipt lifetime.',
+    description: 'Create a private static site. Optionally choose a subdomain (one lowercase DNS label) to serve it at <subdomain>.<content domain> instead of a generated host. The operationId UUID makes retries safe within the returned operation receipt lifetime.',
     inputSchema: schemas.create, annotations: { ...writeAnnotations, destructiveHint: false },
   }, (input) => result(() => sites.createSite(principal, input), 'Private site created.'))
   server.registerTool('list_sites', {
@@ -94,6 +94,10 @@ export function registerSiteTools(server: McpServer, principal: Principal, sites
     description: 'Set an owned site expiration relative to this call, or remove expiration with null. Expired sites cannot be revived.',
     inputSchema: schemas.expiration.extend({ siteId }), annotations: writeAnnotations,
   }, (input) => result(() => sites.setExpiration(principal, input), 'Site expiration changed.'))
+  server.registerTool('set_site_subdomain', {
+    description: 'Serve a site at <subdomain>.<content domain>, change that subdomain, or remove it with null to return to the generated host. Old links to a previous subdomain stop working. Fails with SUBDOMAIN_TAKEN when another live site uses the name. Requires current expectedVersion and an operationId UUID.',
+    inputSchema: schemas.subdomain.extend({ siteId }), annotations: writeAnnotations,
+  }, (input) => result(() => sites.setSubdomain(principal, input), 'Site subdomain changed.'))
   server.registerTool('delete_site', {
     description: 'Delete an owned site and deny new reads; disk cleanup may remain pending. Requires expectedVersion and an operationId UUID.',
     inputSchema: schemas.delete.extend({ siteId }), annotations: writeAnnotations,

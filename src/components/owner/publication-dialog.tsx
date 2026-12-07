@@ -8,6 +8,7 @@ import { ApiFailure, formatBytes, isUnauthorized, isVersionConflict, messageFrom
 import type { BrowserSettings, Session } from './api'
 import { ErrorMessage } from './error-message'
 import { planPublication } from './publication-plan'
+import { SubdomainField, subdomainPreview } from './subdomain-dialog'
 
 export type PickedFile = { relativePath: string; file: File }
 
@@ -77,6 +78,8 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
 }) {
   const [picked, setPicked] = useState(initialPicked)
   const [name, setName] = useState('')
+  const [subdomainInput, setSubdomainInput] = useState('')
+  const subdomain = subdomainPreview(subdomainInput, settings.contentOrigin)
   const [site, setSite] = useState(initialSite)
   const [existing, setExisting] = useState<ManifestEntry[]>([])
   const [loading, setLoading] = useState(!!initialSite)
@@ -102,9 +105,9 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
 
   const plan = useMemo(() => planPublication({ mode: create ? 'create' : 'write', picked: picked.map(({ relativePath, file }) => ({ relativePath, sizeBytes: file.size })), existing, limits: settings.limits }), [create, picked, existing, settings.limits])
   const body = useMemo(() => publicationBody({
-    manifest: create ? { operationId, name: name.trim() } : { operationId, expectedVersion: site?.version },
+    manifest: create ? { operationId, name: name.trim(), ...(subdomain.subdomain ? { subdomain: subdomain.subdomain } : {}) } : { operationId, expectedVersion: site?.version },
     files: plan.files.map(({ path, index }) => ({ path, file: picked[index].file })),
-  }), [create, operationId, name, site?.version, plan.files, picked])
+  }), [create, operationId, name, subdomain.subdomain, site?.version, plan.files, picked])
   const blockers = [...plan.blockers,
     ...(create && name.trim().length > 100 ? ['Site name must be 100 characters or fewer.'] : []),
     ...(body.size > settings.limits.maxMultipartBodyBytes ? ['The complete upload exceeds the request size limit. Select fewer files.'] : []),
@@ -130,7 +133,7 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
   }
 
   async function publish() {
-    if (busy || !ready || blockers.length || (create && !name.trim())) return
+    if (busy || !ready || blockers.length || (create && (!name.trim() || subdomain.problem))) return
     setBusy(true); setProgress(0); setUploaded(false); setError(null)
     uploadedRef.current = false
     const abort = new AbortController()
@@ -172,6 +175,8 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
     {create ? <>
       <p className="mt-2 text-sm text-slate-600">Your new site is private. {settings.defaultExpiresInSeconds === null ? 'It never expires.' : `It expires after ${settings.defaultExpiresInSeconds / 86400} ${settings.defaultExpiresInSeconds === 86400 ? 'day' : 'days'}, using your expiration default.`}</p>
       <label className="mt-4 block text-sm font-medium text-slate-700">Site name<Input className="mt-1" value={name} maxLength={100} disabled={busy || uncertain} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()) }} /></label>
+      <SubdomainField value={subdomainInput} contentOrigin={settings.contentOrigin} disabled={busy || uncertain} placeholderUrl="A generated address"
+        onChange={(value) => { setSubdomainInput(value); setOperationId(crypto.randomUUID()) }} />
     </> : site?.visibility === 'public' && <p className="mt-2 text-sm text-amber-800">This site is public. Changes are visible to visitors immediately.</p>}
     <PublicationPicker onPick={choose} disabled={busy || uncertain} />
     {loading ? <p className="flex items-center gap-2 text-sm"><Spinner />Loading all site files…</p> : picked.length > 0 && <div className="mt-2 space-y-3">
@@ -186,7 +191,7 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
     {uncertain && <p className="mt-2 text-xs text-slate-600">The result is uncertain. Retry this selection to recover the same publication.</p>}
     <div className="mt-5 flex gap-2">
       {!ready && !loading && <Button variant="secondary" onClick={() => void reload()}>Reload site files</Button>}
-      <Button disabled={busy || !ready || blockers.length > 0 || (create && !name.trim())} onClick={() => void publish()}>{busy && <Spinner />}{uncertain ? 'Retry publication' : create ? 'Create site' : 'Publish files'}</Button>
+      <Button disabled={busy || !ready || blockers.length > 0 || (create && (!name.trim() || !!subdomain.problem))} onClick={() => void publish()}>{busy && <Spinner />}{uncertain ? 'Retry publication' : create ? 'Create site' : 'Publish files'}</Button>
       <Button variant="secondary" disabled={busy && uploaded} onClick={() => busy ? cancelUpload() : onClose()}>{busy ? 'Cancel' : 'Close'}</Button>
     </div>
   </dialog>

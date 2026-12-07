@@ -145,7 +145,7 @@ describe('owner site web operations', () => {
 
   it('gets and sets default expiration and changes a site expiration', async () => {
     const { auth, csrfToken, db, send, sites } = await fixture()
-    expect(await (await send('/web/settings')).json()).toEqual({ defaultExpiresInSeconds: 604_800,
+    expect(await (await send('/web/settings')).json()).toEqual({ defaultExpiresInSeconds: 604_800, contentOrigin: 'https://sites.example.com',
       limits: { maxFileBytes: 20 * 1024 * 1024, maxBatchFiles: 100, maxMultipartBodyBytes: 25 * 1024 * 1024,
         maxFilesPerSite: 500, maxSiteBytes: 50 * 1024 * 1024 } })
     const settings = await send('/web/settings', 'POST', { csrfToken, defaultExpiresInSeconds: 86_400 })
@@ -167,6 +167,28 @@ describe('owner site web operations', () => {
     })
     expect(conflict.status).toBe(409)
     expect(await conflict.json()).toMatchObject({ error: { code: 'VERSION_CONFLICT', details: { currentVersion: 2 } } })
+    await sites.close(); db.close()
+  })
+
+  it('changes a subdomain with CSRF and opens a private site on its canonical origin', async () => {
+    const { auth, csrfToken, db, send, sites, handle, config, cookie } = await fixture()
+    const created = await sites.createSite({ ownerId: auth.ownerId }, {
+      operationId: crypto.randomUUID(), name: 'Web subdomain', files: [{ path: 'index.html', content: 'live' }],
+    })
+    const endpoint = `/web/sites/${created.site.id}/subdomain`
+    const command = { csrfToken, operationId: crypto.randomUUID(), expectedVersion: 1, subdomain: 'notes' }
+    expect((await send(endpoint, 'POST', { ...command, csrfToken: 'wrong' })).status).toBe(401)
+    expect((await send(endpoint, 'POST', { ...command, unexpected: true })).status).toBe(400)
+    expect((await send(endpoint, 'GET')).status).toBe(405)
+    const changed = await send(endpoint, 'POST', command)
+    expect(changed.status).toBe(200)
+    expect((await changed.json()).site).toMatchObject({ subdomain: 'notes', version: 2, url: 'https://notes.sites.example.com' })
+
+    const opened = await handle(new Request(`${config.appOrigin}/sites/${created.site.id}/open`, { method: 'POST',
+      headers: { cookie, origin: config.appOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfToken, returnPath: '/' }) }))
+    expect(opened!.status).toBe(200)
+    expect(await opened!.text()).toContain('action="https://notes.sites.example.com/_agent/session"')
     await sites.close(); db.close()
   })
 })

@@ -12,12 +12,13 @@ import { DomainError, isDomainError, type Principal } from '../errors'
 import { siteOrigin } from '../hosts'
 import { audit } from '../audit'
 import type {
-  CreateResult, DeleteResult, FileInput, FileMutationResult, ManifestEntry, RevisionLease,
+  ContentHost, CreateResult, DeleteResult, FileInput, FileMutationResult, ManifestEntry, RevisionLease,
   SiteModule, SiteModuleOptions, SiteMutationResult, SiteView, SiteOverview,
 } from '.'
 import { allowedDefaultExpiresInSeconds, initialDefaultExpiresInSeconds } from './expiration'
 import { streamZip } from './zip-export'
 import { sitePathProblem } from '../../shared/site-file'
+import { generatedSiteHostLabel, normalizeSiteSubdomain, siteSubdomainProblem } from '../../shared/site-subdomain'
 
 const receiptLifetimeMs = 24 * 60 * 60 * 1000
 const mimeTypeFor = (path: string) => formatContentType(lookupMimeType(path) || 'application/octet-stream') || 'application/octet-stream'
@@ -36,6 +37,7 @@ type SiteRow = {
   id: string; owner_id: string; name: string; visibility: 'private' | 'public'; visibility_generation: number; version: number
   active_revision_id: string; lifecycle: 'active' | 'tombstoned'; created_at_ms: number; updated_at_ms: number
   expires_at_ms: number | null; deletion_reason: 'explicit' | 'expired' | null; size_bytes: number; file_count: number
+  subdomain: string | null
 }
 type ReceiptRow = { fingerprint_sha256: string; result_json: string }
 type ReceiptHeader = { kind: string; target_site_id: string | null }
@@ -133,6 +135,16 @@ function migrate(sql: AppDatabase['sql']) {
       INSERT INTO __migrations(name) VALUES ('0005_revision_history');
     `)
   })()
+  sql.transaction(() => {
+    if (sql.prepare('SELECT 1 FROM __migrations WHERE name=?').get('0006_site_subdomain')) return
+    // Only live sites hold a subdomain; an expired site still marked active
+    // releases it when another site claims the name.
+    sql.exec(`
+      ALTER TABLE sites ADD COLUMN subdomain TEXT;
+      CREATE UNIQUE INDEX sites_live_subdomain ON sites(subdomain) WHERE lifecycle='active' AND subdomain IS NOT NULL;
+      INSERT INTO __migrations(name) VALUES ('0006_site_subdomain');
+    `)
+  })()
 }
 
 function opaqueId() { return randomBytes(16).toString('hex') }
@@ -167,6 +179,14 @@ function textManifestEntries(files: readonly FileInput[]) {
   }))
   validateTree(entries.map((entry) => entry.path))
   return entries.sort((left, right) => comparePaths(left.path, right.path))
+}
+function parseSubdomain(input: string | null | undefined) {
+  if (input === undefined || input === null) return null
+  if (typeof input !== 'string') throw new DomainError('INVALID_INPUT', 'Subdomain must be a string or null')
+  const label = normalizeSiteSubdomain(input)
+  const problem = siteSubdomainProblem(label)
+  if (problem) throw new DomainError('INVALID_INPUT', problem)
+  return label
 }
 function iso(milliseconds: number) { return new Date(milliseconds).toISOString() }
 function parseCursor(value: string | undefined): unknown {
@@ -241,9 +261,18 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
   }
   const view = (row: SiteRow): SiteView => ({
     id: row.id, name: row.name, visibility: row.visibility, version: row.version, revisionId: row.active_revision_id,
-    url: siteOrigin(config, row.id), openUrl: `${config.appOrigin}/sites/${row.id}/open`, createdAt: iso(row.created_at_ms),
+    subdomain: row.subdomain, url: siteOrigin(config, row.subdomain ?? row.id), openUrl: `${config.appOrigin}/sites/${row.id}/open`, createdAt: iso(row.created_at_ms),
     updatedAt: iso(row.updated_at_ms), expiresAt: row.expires_at_ms === null ? null : iso(row.expires_at_ms), sizeBytes: row.size_bytes, fileCount: row.file_count,
   })
+  const liveSite = "lifecycle='active' AND (expires_at_ms IS NULL OR expires_at_ms>?)"
+  // Called inside the committing transaction. A subdomain belongs to at most one
+  // live site; a deleted or expired holder gives it up to the claiming site.
+  const claimSubdomain = (siteId: string, subdomain: string, timestamp: number) => {
+    if (sql.prepare(`SELECT 1 FROM sites WHERE subdomain=? AND id<>? AND ${liveSite}`).get(subdomain, siteId, timestamp)) {
+      throw new DomainError('SUBDOMAIN_TAKEN', 'Subdomain is already used by another site')
+    }
+    sql.prepare('UPDATE sites SET subdomain=NULL WHERE subdomain=? AND id<>?').run(subdomain, siteId)
+  }
   const revisionPath = (siteId: string, revisionId: string) => join(sitesRoot, siteId, 'revisions', revisionId)
   // Called inside the publication/startup transaction. Retired revisions are
   // never readmitted, even if configuration later increases the history limit.
@@ -496,12 +525,15 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     if (requestedExpires !== undefined && requestedExpires !== null && (!Number.isInteger(requestedExpires) || requestedExpires < 60 || requestedExpires > 2_592_000)) {
       throw new DomainError('INVALID_INPUT', 'Expiration must be between 60 and 2592000 seconds')
     }
+    const subdomain = parseSubdomain(command.subdomain)
     // The fingerprint records what the caller asked for: an omitted expiration
     // replays as the same request even after the owner changes the default.
+    // An omitted subdomain is left out so earlier receipts keep their fingerprint.
     const expires = requestedExpires === undefined ? 'default' : requestedExpires
+    const createFingerprint = (files: ReturnType<typeof digestPairs>) => stableFingerprint({ kind: 'create', name, expires, files, ...(subdomain ? { subdomain } : {}) })
     const immediateEntries = textManifestEntries(command.files)
     if (immediateEntries) {
-      const immediateFingerprint = stableFingerprint({ kind: 'create', name, expires, files: digestPairs(immediateEntries) })
+      const immediateFingerprint = createFingerprint(digestPairs(immediateEntries))
       const existing = receipt(principal.ownerId, command.operationId, immediateFingerprint) as CreateResult | undefined
       if (existing) return existing
     }
@@ -510,7 +542,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       const sorted = staged.entries.map((entry) => ({ path: entry.path, sizeBytes: entry.sizeBytes, contentType: entry.contentType, digest: entry.digest })).sort((a, b) => comparePaths(a.path, b.path))
       validateTree(sorted.map((entry) => entry.path))
       if (!sorted.some((entry) => entry.path === 'index.html')) throw new DomainError('INVALID_INPUT', 'A site must contain index.html')
-      const fingerprint = stableFingerprint({ kind: 'create', name, expires, files: digestPairs(sorted) })
+      const fingerprint = createFingerprint(digestPairs(sorted))
       const existing = receipt(principal.ownerId, command.operationId, fingerprint) as CreateResult | undefined
       if (existing) return existing
       const releaseReceipt = await admitReceipt()
@@ -531,11 +563,12 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
           const lifetime = requestedExpires === undefined ? ownerSettings(principal.ownerId).defaultExpiresInSeconds : requestedExpires
           const row: SiteRow = { id: siteId, owner_id: principal.ownerId, name, visibility: 'private', visibility_generation: 1, version: 1,
             active_revision_id: revisionId, lifecycle: 'active', created_at_ms: timestamp, updated_at_ms: timestamp,
-            expires_at_ms: lifetime === null ? null : timestamp + lifetime * 1000, deletion_reason: null, size_bytes: total, file_count: sorted.length }
+            expires_at_ms: lifetime === null ? null : timestamp + lifetime * 1000, deletion_reason: null, size_bytes: total, file_count: sorted.length, subdomain }
           result = { site: view(row), operationId: command.operationId, operationExpiresAt: iso(timestamp + receiptLifetimeMs) }
+          if (subdomain) claimSubdomain(siteId, subdomain, timestamp)
           sql.prepare('INSERT INTO site_ids VALUES (?,?,?)').run(siteId, principal.ownerId, timestamp)
-          sql.prepare("INSERT INTO sites(id,owner_id,name,visibility,visibility_generation,version,active_revision_id,lifecycle,created_at_ms,updated_at_ms,expires_at_ms,size_bytes,file_count) VALUES (?,?,?,'private',1,1,?,'active',?,?,?,?,?)")
-            .run(siteId, principal.ownerId, name, revisionId, timestamp, timestamp, row.expires_at_ms, total, sorted.length)
+          sql.prepare("INSERT INTO sites(id,owner_id,name,visibility,visibility_generation,version,active_revision_id,lifecycle,created_at_ms,updated_at_ms,expires_at_ms,size_bytes,file_count,subdomain) VALUES (?,?,?,'private',1,1,?,'active',?,?,?,?,?,?)")
+            .run(siteId, principal.ownerId, name, revisionId, timestamp, timestamp, row.expires_at_ms, total, sorted.length, subdomain)
           sql.prepare('INSERT INTO site_revisions(site_id,id,size_bytes,file_count,created_at_ms,published_version,last_activated_version,last_activated_at_ms) VALUES (?,?,?,?,?,1,1,?)').run(siteId, revisionId, total, sorted.length, timestamp, timestamp)
           saveReceipt(principal.ownerId, command.operationId, 'create', siteId, fingerprint, result, timestamp)
         })())
@@ -723,6 +756,32 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
         if (update.changes !== 1) ensureMutable(principal.ownerId, row.id, command.expectedVersion, timestamp)
       }
       saveReceipt(principal.ownerId, command.operationId, 'expiration', row.id, fingerprint, result, timestamp)
+    })())
+    return result
+    } finally { await releaseReceipt() }
+  })
+
+  const setSubdomain: SiteModule['setSubdomain'] = (principal, command) => mutation(principal, command.operationId, command.siteId, async () => {
+    const subdomain = parseSubdomain(command.subdomain)
+    const fingerprint = stableFingerprint({ kind: 'subdomain', siteId: command.siteId, expectedVersion: command.expectedVersion, subdomain })
+    const existing = receipt(principal.ownerId, command.operationId, fingerprint) as SiteMutationResult | undefined
+    if (existing) return existing
+    const releaseReceipt = await admitReceipt()
+    try {
+    const row = siteRow(principal.ownerId, command.siteId)
+    if (row.version !== command.expectedVersion) throw new DomainError('VERSION_CONFLICT', 'Site version does not match', { currentVersion: row.version })
+    const timestamp = now(); const changed = row.subdomain !== subdomain
+    const updated = { ...row, subdomain, version: changed ? row.version + 1 : row.version, updated_at_ms: changed ? timestamp : row.updated_at_ms }
+    const result: SiteMutationResult = { site: view(updated), operationId: command.operationId, operationExpiresAt: iso(timestamp + receiptLifetimeMs) }
+    await revisionGate.run(async () => sql.transaction(() => {
+      ensureMutable(principal.ownerId, row.id, command.expectedVersion, timestamp)
+      if (changed) {
+        if (subdomain) claimSubdomain(row.id, subdomain, timestamp)
+        const update = sql.prepare(`UPDATE sites SET subdomain=?,version=?,updated_at_ms=? WHERE id=? AND owner_id=? AND version=? AND ${liveSite}`)
+          .run(subdomain, updated.version, updated.updated_at_ms, row.id, principal.ownerId, row.version, timestamp)
+        if (update.changes !== 1) ensureMutable(principal.ownerId, row.id, command.expectedVersion, timestamp)
+      }
+      saveReceipt(principal.ownerId, command.operationId, 'subdomain', row.id, fingerprint, result, timestamp)
     })())
     return result
     } finally { await releaseReceipt() }
@@ -985,7 +1044,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     async getSite(principal, siteId) { return view(siteRow(principal.ownerId, siteId, true)) },
     writeFiles: (principal, command) => changeFiles('write', principal, { ...command, files: command.files }),
     deleteFiles: (principal, command) => changeFiles('delete-files', principal, { ...command, paths: command.paths }),
-    setVisibility, setExpiration, deleteSite, restoreRevision,
+    setVisibility, setExpiration, setSubdomain, deleteSite, restoreRevision,
     async listRevisions(principal, { siteId }) {
       const row = siteRow(principal.ownerId, siteId)
       const revisions = sql.prepare(`SELECT * FROM site_revisions WHERE site_id=? AND cleanup_after_ms IS NULL
@@ -1029,6 +1088,17 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
         return { row, revisionId: query.revisionId ?? row.active_revision_id }
       })
       return lease.open(query.path)
+    },
+    async resolveContentHost(label): Promise<ContentHost | null> {
+      const timestamp = now()
+      if (generatedSiteHostLabel.test(label)) {
+        const row = sql.prepare(`SELECT subdomain FROM sites WHERE id=? AND ${liveSite}`).get(label, timestamp) as { subdomain: string | null } | undefined
+        // Unknown and expired identities still reach content delivery, which answers 404.
+        return row?.subdomain ? { redirectOrigin: siteOrigin(config, row.subdomain) } : { siteId: label }
+      }
+      if (siteSubdomainProblem(label)) return null
+      const row = sql.prepare(`SELECT id FROM sites WHERE subdomain=? AND ${liveSite}`).get(label, timestamp) as { id: string } | undefined
+      return row ? { siteId: row.id } : null
     },
     async acquireActiveRevision(siteId, at = new Date(now())) {
       return acquireRevision(() => {

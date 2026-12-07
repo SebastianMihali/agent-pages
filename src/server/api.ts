@@ -28,7 +28,7 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
     try {
       requireOrigin(request, config.appOrigin, false)
       const principal = authenticatedPrincipal ?? auth.readBearer(request)
-      const match = /^\/api\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|export|revisions|restore))?)?$/.exec(url.pathname)
+      const match = /^\/api\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|subdomain|export|revisions|restore))?)?$/.exec(url.pathname)
       if (!match) throw new DomainError('NOT_FOUND', 'Not found')
       const [, siteId, resource] = match
       if (siteId && resource === 'export') return await exportResponse(request, sites, principal, siteId)
@@ -81,10 +81,13 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
       if (siteId && resource === 'expiration' && request.method === 'PUT') {
         return json(await sites.setExpiration(principal, { ...parseSiteInput(schemas.expiration, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
       }
+      if (siteId && resource === 'subdomain' && request.method === 'PUT') {
+        return json(await sites.setSubdomain(principal, { ...parseSiteInput(schemas.subdomain, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
+      }
       if (siteId && !resource && request.method === 'DELETE') {
         return json(await sites.deleteSite(principal, { ...parseSiteInput(schemas.delete, await readJson(request, config.limits.maxJsonBodyBytes)), siteId }))
       }
-      const allow = !siteId ? 'GET, POST' : !resource ? 'GET, DELETE' : resource === 'files' ? 'GET, PUT' : resource === 'files/delete' || resource === 'restore' ? 'POST' : resource === 'visibility' || resource === 'expiration' ? 'PUT' : 'GET'
+      const allow = !siteId ? 'GET, POST' : !resource ? 'GET, DELETE' : resource === 'files' ? 'GET, PUT' : resource === 'files/delete' || resource === 'restore' ? 'POST' : resource === 'visibility' || resource === 'expiration' || resource === 'subdomain' ? 'PUT' : 'GET'
       return new Response(null, { status: 405, headers: { ...responseHeaders, allow } })
     } catch (error) { return errorResponse(error) }
   }

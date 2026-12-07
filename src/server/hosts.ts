@@ -1,10 +1,16 @@
 import type { AppConfig } from './config'
+import { generatedSiteHostLabel, siteSubdomainProblem } from '../shared/site-subdomain'
 
 type Handler = (request: Request) => Response | Promise<Response>
 
+/** A content host label is either a generated site identity or a chosen site subdomain. */
+function isSiteHostLabel(label: string) {
+  return generatedSiteHostLabel.test(label) || siteSubdomainProblem(label) === null
+}
+
 export function createHostHandler(config: AppConfig, handlers: {
   app: Handler
-  content: (request: Request, siteId: string) => Response | Promise<Response>
+  content: (request: Request, hostLabel: string) => Response | Promise<Response>
   ready: () => boolean
 }): Handler {
   return (request) => {
@@ -28,14 +34,15 @@ export function createHostHandler(config: AppConfig, handlers: {
     if (url.host === config.appAuthority) return handlers.app(request)
     const suffix = `.${config.contentBaseDomain}${port}`
     if (url.host.endsWith(suffix)) {
-      const siteId = url.host.slice(0, -suffix.length)
-      if (/^[a-f0-9]{32}$/.test(siteId)) return handlers.content(request, siteId)
+      const label = url.host.slice(0, -suffix.length)
+      if (isSiteHostLabel(label)) return handlers.content(request, label)
     }
     return new Response('Not found', { status: 404 })
   }
 }
 
-export function siteOrigin(config: AppConfig, siteId: string) {
-  if (!/^[a-f0-9]{32}$/.test(siteId)) throw new Error('Invalid site identity')
-  return `${config.secureCookies ? 'https' : 'http'}://${siteId}.${config.contentBaseDomain}${config.contentPort ? `:${config.contentPort}` : ''}`
+/** The origin for a site host label: the site's subdomain when it has one, otherwise its identity. */
+export function siteOrigin(config: AppConfig, hostLabel: string) {
+  if (!isSiteHostLabel(hostLabel)) throw new Error('Invalid site host label')
+  return `${config.secureCookies ? 'https' : 'http'}://${hostLabel}.${config.contentBaseDomain}${config.contentPort ? `:${config.contentPort}` : ''}`
 }

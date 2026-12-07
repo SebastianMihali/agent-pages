@@ -37,7 +37,7 @@ describe('site tools through the official MCP HTTP transport', () => {
     const discovery = await rpc('tools/list')
     expect(discovery.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
       'create_site', 'delete_files', 'delete_site', 'get_site', 'list_files', 'list_site_revisions', 'list_sites', 'read_file',
-      'restore_site_revision', 'set_site_expiration', 'set_site_visibility', 'write_files',
+      'restore_site_revision', 'set_site_expiration', 'set_site_subdomain', 'set_site_visibility', 'write_files',
     ])
     expect(discovery.result.tools.find((tool: { name: string }) => tool.name === 'set_site_expiration').annotations)
       .toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true })
@@ -118,6 +118,19 @@ describe('site tools through the official MCP HTTP transport', () => {
       operationId: crypto.randomUUID(), siteId: created.site.id, expectedVersion: 2, expiresInSeconds: 59,
     })
     expect(invalid.isError).toBe(true)
+  })
+
+  it('creates a site at a subdomain and changes it through set_site_subdomain', async () => {
+    const { call } = await fixture()
+    const created = (await call('create_site', { operationId: crypto.randomUUID(), name: 'Subdomain tool', subdomain: 'launch',
+      files: [{ path: 'index.html', content: 'live' }] })).structuredContent
+    expect(created.site).toMatchObject({ subdomain: 'launch', url: 'https://launch.sites.example.com' })
+    const changed = await call('set_site_subdomain', { operationId: crypto.randomUUID(), siteId: created.site.id, expectedVersion: 1, subdomain: 'release' })
+    expect(changed).toMatchObject({ content: [{ type: 'text', text: 'Site subdomain changed.' }],
+      structuredContent: { site: { subdomain: 'release', version: 2 } } })
+    await call('create_site', { operationId: crypto.randomUUID(), name: 'Other', files: [{ path: 'index.html', content: 'x' }], subdomain: 'launch' })
+    const taken = await call('set_site_subdomain', { operationId: crypto.randomUUID(), siteId: created.site.id, expectedVersion: 2, subdomain: 'launch' })
+    expect(taken).toMatchObject({ isError: true, structuredContent: { error: { code: 'SUBDOMAIN_TAKEN' } } })
   })
 
   it('returns authenticated download metadata for large text and binary and structured owner-scoped errors', async () => {

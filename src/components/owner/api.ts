@@ -2,7 +2,7 @@ import type { ManifestEntry, OwnerSettings, RevisionHistory, RevisionView, SiteV
 import type { PublicationLimits } from './publication-plan'
 
 export type { OwnerSettings }
-export type BrowserSettings = OwnerSettings & { limits: PublicationLimits }
+export type BrowserSettings = OwnerSettings & { limits: PublicationLimits; contentOrigin: string }
 
 export type Session =
   | { authenticated: false; csrfToken: string }

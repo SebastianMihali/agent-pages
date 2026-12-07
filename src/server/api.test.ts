@@ -168,6 +168,29 @@ describe('authenticated REST site operations', () => {
     expect(wrongMethod.headers.get('allow')).toBe('PUT')
   })
 
+  it('creates with a subdomain, changes it and reports taken or malformed names', async () => {
+    const { send } = await fixture()
+    const created = await send('/api/sites', 'POST', { operationId: crypto.randomUUID(), name: 'Named route', subdomain: 'Docs',
+      files: [{ path: 'index.html', content: 'live' }] })
+    expect(created.status).toBe(201)
+    const site = (await created.json()).site
+    expect(site).toMatchObject({ subdomain: 'docs', url: 'https://docs.sites.example.com' })
+    const taken = await send('/api/sites', 'POST', { operationId: crypto.randomUUID(), name: 'Second', subdomain: 'docs',
+      files: [{ path: 'index.html', content: 'other' }] })
+    expect(taken.status).toBe(409)
+    expect(await taken.json()).toMatchObject({ error: { code: 'SUBDOMAIN_TAKEN', retryable: false } })
+    const endpoint = `/api/sites/${site.id}/subdomain`
+    const changed = await send(endpoint, 'PUT', { operationId: crypto.randomUUID(), expectedVersion: 1, subdomain: null })
+    expect(changed.status).toBe(200)
+    expect((await changed.json()).site).toMatchObject({ subdomain: null, version: 2, url: `https://${site.id}.sites.example.com` })
+    const malformed = await send(endpoint, 'PUT', { operationId: crypto.randomUUID(), expectedVersion: 2, subdomain: 'bad_name' })
+    expect(malformed.status).toBe(400)
+    expect(await malformed.json()).toMatchObject({ error: { code: 'INVALID_INPUT', message: expect.stringContaining('Subdomain') } })
+    const wrongMethod = await send(endpoint, 'POST', {})
+    expect(wrongMethod.status).toBe(405)
+    expect(wrongMethod.headers.get('allow')).toBe('PUT')
+  })
+
   it('streams manifest-ordered text and binary multipart parts into one private publication', async () => {
     const { send, handle, config, key } = await fixture()
     const created = await (await send('/api/sites', 'POST', { operationId: crypto.randomUUID(), name: 'Multipart',
