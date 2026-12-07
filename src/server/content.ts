@@ -1,6 +1,8 @@
 import type { AppConfig } from './config'
 import type { SiteModule, RevisionLease } from './sites'
 import type { Access } from './access'
+import type { Analytics } from './analytics'
+import { privacyPath, type Privacy } from './privacy'
 import { localReturnPath } from './access'
 import { readBody } from './body'
 import { DomainError, logFailure, requireOrigin } from './errors'
@@ -36,7 +38,7 @@ function formFields(bytes: Uint8Array) {
   catch { throw new DomainError('INVALID_INPUT', 'Form body must be UTF-8') }
 }
 
-export function createContentHandler(config: AppConfig, sites: SiteModule, access: Access) {
+export function createContentHandler(config: AppConfig, sites: SiteModule, access: Access, analytics?: Analytics, privacy?: Privacy) {
   const names = cookieNames(config)
   return async (request: Request, hostLabel: string): Promise<Response> => {
     const url = new URL(request.url)
@@ -63,7 +65,8 @@ export function createContentHandler(config: AppConfig, sites: SiteModule, acces
           location: grant.returnPath, 'set-cookie': cookie(config, names.site, grant.token, (grant.expiresAt - Date.now()) / 1000),
         } })
       }
-      if (url.pathname.startsWith('/_agent') || request.headers.get('service-worker')?.toLowerCase() === 'script') return missing(request.method === 'HEAD')
+      const privacyPage = privacy !== undefined && url.pathname === privacyPath
+      if ((url.pathname.startsWith('/_agent') && !privacyPage) || request.headers.get('service-worker')?.toLowerCase() === 'script') return missing(request.method === 'HEAD')
       if (!['GET', 'HEAD'].includes(request.method)) return missing()
       lease = await sites.acquireActiveRevision(siteId)
       if (!access.permits(readCookie(request, names.site), lease.site)) {
@@ -74,7 +77,15 @@ export function createContentHandler(config: AppConfig, sites: SiteModule, acces
         }
         return missing(request.method === 'HEAD')
       }
+      if (privacyPage) {
+        const page = privacy.respond(request, lease.site, url.host)
+        if (!page) return missing(request.method === 'HEAD')
+        for (const [name, value] of Object.entries(securityHeaders)) if (!page.headers.has(name)) page.headers.set(name, value)
+        return page
+      }
       const path = contentPath(url.pathname)
+      const site = lease.site
+      const count = (notFound: boolean) => analytics?.record(request, { site: { id: siteId, ownerId: site.ownerId, visibility: site.visibility, analytics: site.analytics }, path: `/${path}`, notFound })
       const files = new Map(lease.manifest.map((entry) => [entry.path, entry]))
       let target = path === '' ? 'index.html' : path.endsWith('/') ? `${path}index.html` : path
       let status = 200
@@ -86,10 +97,12 @@ export function createContentHandler(config: AppConfig, sites: SiteModule, acces
       }
       if (!files.has(target)) { target = '404.html'; status = 404 }
       const entry = files.get(target)
-      if (!entry) return missing(request.method === 'HEAD')
+      if (!entry) { count(true); return missing(request.method === 'HEAD') }
       // Opening rechecks the current lifecycle/generation before acquiring the descriptor.
       const file = await lease.open(target)
       transferred = true
+      if (status === 404) count(true)
+      else if (/^text\/html\b/i.test(entry.contentType)) count(false)
       if (request.method === 'HEAD') await file.body.cancel()
       return new Response(request.method === 'HEAD' ? null : file.body, { status, headers: {
         ...securityHeaders, 'content-type': entry.contentType, 'content-length': String(entry.sizeBytes),

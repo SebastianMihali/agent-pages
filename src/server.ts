@@ -10,6 +10,7 @@ import { createSitesWebHandler } from './server/web-sites'
 import { createContentHandler } from './server/content'
 import { createApiHandler } from './server/api'
 import { registerSiteTools } from './server/mcp-tools'
+import { agentInstructions } from './server/privacy'
 import { errorResponse, requireOrigin, type Principal } from './server/errors'
 import { cookieNames, readCookie } from './server/web-auth'
 
@@ -18,14 +19,15 @@ let dispatch: ReturnType<typeof createHostHandler> | undefined
 export default createServerEntry({
   async fetch(request) {
     if (!dispatch) {
-      const { config, auth, sites, access, admit, ready } = await getRuntime()
+      const { config, auth, settings, sites, access, analytics, privacy, admit, ready } = await getRuntime()
       const mcp = createMcpHandler(config, {
         authenticate: auth.readBearer,
-        register: (server, principal) => registerSiteTools(server, principal, sites, config),
+        register: (server, principal) => registerSiteTools(server, principal, sites, config, analytics, privacy),
+        instructions: (principal) => agentInstructions(privacy.requirements(principal.ownerId)),
       })
       const webAuth = createAuthWebHandler(config, auth)
-      const webSites = createSitesWebHandler(config, auth, sites, access)
-      const api = createApiHandler(config, auth, sites)
+      const webSites = createSitesWebHandler(config, auth, sites, access, { settings, privacy }, analytics)
+      const api = createApiHandler(config, auth, sites, analytics, privacy)
       const renderApp = createStartHandler(async (context) => {
         const nonce = randomBytes(24).toString('base64')
         context.router.update({ ssr: { nonce } })
@@ -62,7 +64,7 @@ export default createServerEntry({
           response.headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), document-domain=()')
           return response
         },
-        content: createContentHandler(config, sites, access), ready,
+        content: createContentHandler(config, sites, access, analytics, privacy), ready,
       })
     }
     return dispatch(request)

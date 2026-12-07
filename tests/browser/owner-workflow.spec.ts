@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
-import { appOrigin, bearer, createSite, issueKey, signIn } from './support'
+import { appOrigin, bearer, createSite, issueKey, revokeTestKey, signIn } from './support'
 
 test('the owner downloads a complete ZIP from site detail on a narrow interface', async ({ browser, page }) => {
   await signIn(page)
@@ -90,9 +90,12 @@ test('the owner default applies to new sites and site expiration can be removed'
   console.log(`browser=${browser.browserType().name()} version=${browser.version()}`)
   await signIn(page)
   const key = await issueKey(page, `Expiration ${browser.browserType().name()} ${Date.now()}`)
-  await page.getByRole('button', { name: 'Sites' }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const saved = page.waitForResponse((response) => response.url().endsWith('/web/settings') && response.request().method() === 'POST')
   await page.getByLabel('New sites expire after').selectOption('86400')
+  expect((await saved).status()).toBe(200)
   await expect(page.getByLabel('New sites expire after')).toHaveValue('86400')
+  await page.getByRole('button', { name: 'Sites' }).click()
 
   const name = `One day ${browser.browserType().name()} ${Date.now()}`
   const created = await createSite(page.request, key, name, [{ path: 'index.html', content: 'short-lived' }])
@@ -103,8 +106,11 @@ test('the owner default applies to new sites and site expiration can be removed'
   await expect(metric).not.toContainText('Never')
 
   await page.getByRole('button', { name: 'Change expiration' }).click()
-  await page.getByLabel('Site expiration').selectOption('never')
-  await page.getByRole('button', { name: 'Save expiration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change expiration' })
+  await expect(dialog).toContainText(name)
+  await dialog.getByRole('radio', { name: /^Never/ }).check()
+  await dialog.getByRole('button', { name: 'Save expiration' }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(metric).toContainText('Never')
 })
 
@@ -128,7 +134,11 @@ test('the owner cancels then confirms site deletion and the remaining site stays
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Delete site', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Confirm site deletion' })).toContainText(name)
-  await page.getByRole('button', { name: 'Cancel deletion' }).click()
+  // The safe action has focus, so a stray Enter cannot delete; Escape returns focus to the trigger.
+  await expect(page.getByRole('button', { name: 'Cancel deletion' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Confirm site deletion' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Delete site', exact: true })).toBeFocused()
   expect((await page.request.get(`/api/sites/${site.id}`, { headers: bearer(key) })).status()).toBe(200)
   await page.getByRole('button', { name: 'Delete site', exact: true }).click()
   await page.getByRole('button', { name: 'Delete permanently' }).click()
@@ -200,14 +210,6 @@ test('deletion retries the same command when the successful response is lost', a
   await revokeTestKey(page, keyLabel)
 })
 
-
-async function revokeTestKey(page: Page, label: string) {
-  await page.getByRole('button', { name: 'API keys', exact: true }).click()
-  const row = page.getByText(label, { exact: true }).locator('..').locator('..')
-  await row.getByRole('button', { name: 'Revoke', exact: true }).click()
-  await row.getByRole('button', { name: 'Confirm', exact: true }).click()
-  await expect(page.getByText(label, { exact: true })).toHaveCount(0)
-}
 
 test('an older list response cannot restore a deleted site', async ({ page }) => {
   await signIn(page)

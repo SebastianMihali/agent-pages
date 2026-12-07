@@ -77,7 +77,7 @@ describe('site subdomains', () => {
     expect(removed.site).toMatchObject({ subdomain: null, version: 3, url: `https://${site.id}.sites.example.com` })
   })
 
-  it('frees a subdomain as soon as its site renames, is deleted or expires', async () => {
+  it('frees a subdomain as soon as its site changes it, is deleted or expires', async () => {
     let instant = new Date('2026-01-01T00:00:00Z')
     const { create, sites, owner, sql } = await fixture({ now: () => instant })
     const renamed = (await create('renamed')).site
@@ -138,7 +138,7 @@ describe('site subdomains', () => {
     const { sites, owner, sql, config } = await fixture()
     const { site } = await sites.createSite(owner, { operationId: crypto.randomUUID(), name: 'Before', files: [{ path: 'index.html', content: 'x' }] })
     await sites.close()
-    sql.exec(`DROP INDEX sites_live_subdomain; ALTER TABLE sites DROP COLUMN subdomain; DELETE FROM __migrations WHERE name='0006_site_subdomain'`)
+    sql.exec(`DROP INDEX sites_live_subdomain; ALTER TABLE sites DROP COLUMN subdomain; DELETE FROM __migrations WHERE name='0009_site_subdomain'`)
     const reopened = await createSiteModule(config, { sql, close: () => sql.close() })
     closers.unshift(() => reopened.close())
     expect(await reopened.getSite(owner, site.id)).toMatchObject({ subdomain: null, version: 1 })

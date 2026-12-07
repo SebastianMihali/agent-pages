@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import type { SiteView } from '../../server/sites'
 import { normalizeSiteSubdomain, siteSubdomainProblem } from '../../shared/site-subdomain'
 import { Button } from '../ui/button'
+import { Dialog } from '../ui/dialog'
 import { Input } from '../ui/input'
 import { Spinner } from '../ui/spinner'
 import { isUnauthorized, isVersionConflict, messageFrom, requestJson } from './api'
@@ -70,22 +71,20 @@ export function SubdomainDialog({ site, csrfToken, contentOrigin, onClose, onSav
     } finally { setSaving(false) }
   }
 
-  return <dialog aria-label="Change subdomain" className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-950/40"
-    ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal() }} onCancel={(event) => { if (saving) event.preventDefault(); else onClose() }}>
-    <h2 className="text-lg font-semibold text-slate-950">Change subdomain</h2>
-    <p className="mt-2 text-sm text-slate-600">Choose the address where “{site.name}” is served. Leave it empty to use the generated address.</p>
+  return <Dialog label="Change subdomain" title="Change subdomain" busy={saving} onClose={onClose}
+    actions={<>
+      <Button disabled={saving || unchanged || !!preview.problem} onClick={() => void save(preview.subdomain)}>
+        {saving && <Spinner />}
+        {preview.subdomain ? 'Save subdomain' : 'Use generated address'}
+      </Button>
+      <Button data-autofocus disabled={saving} onClick={onClose} variant="secondary">Cancel</Button>
+    </>}>
+    <p className="mt-2 text-sm leading-6 text-slate-600">Choose the address where “{site.name}” is served. Leave it empty to use the generated address.</p>
     <SubdomainField value={value} onChange={(next) => { setValue(next); setOperationId(crypto.randomUUID()); setError(null) }}
       contentOrigin={contentOrigin} disabled={saving} placeholderUrl={generatedUrl} />
     {site.subdomain && !unchanged && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900" role="note">
       Links to <span className="break-all font-mono">{site.url}</span> will stop working, and another site can take that name. Data visitors stored in their browser for this site will not carry over.
     </p>}
     {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
-    <div className="mt-5 flex flex-wrap gap-2">
-      <Button disabled={saving || unchanged || !!preview.problem} onClick={() => void save(preview.subdomain)}>
-        {saving && <Spinner />}
-        {preview.subdomain ? 'Save subdomain' : 'Use generated address'}
-      </Button>
-      <Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
-    </div>
-  </dialog>
+  </Dialog>
 }

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ManifestEntry, SiteView, Visibility } from '../../server/sites'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { Dialog } from '../ui/dialog'
 import { Spinner } from '../ui/spinner'
 import {
   formatBytes,
@@ -22,13 +23,14 @@ import {
   messageFrom,
   requestJson,
 } from './api'
-import type { BrowserSettings, FileListResponse, OwnerSettings, SiteListResponse } from './api'
+import type { BrowserSettings, FileListResponse, SiteDetailView, SiteListResponse } from './api'
 import { ErrorMessage } from './error-message'
 import { FileWorkspace } from './file-workspace'
 import { PublicationDialog, PublicationPicker } from './publication-dialog'
 import type { PickedFile } from './publication-dialog'
 import { FileDeletionDialog } from './file-deletion-dialog'
 import { RevisionHistory } from './revision-history'
+import { StatsPanel } from './stats-view'
 import { SubdomainDialog } from './subdomain-dialog'
 
 export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSite, onUnauthorized, onDirtyChange, editorOpen, initialFile, onOpenEditor, onManageKeys }: {
@@ -51,7 +53,6 @@ export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSi
   const [loadingMore, setLoadingMore] = useState(false)
   const [settings, setSettings] = useState<BrowserSettings | null>(null)
   const [creatingSite, setCreatingSite] = useState(false)
-  const [savingSettings, setSavingSettings] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadSites = useCallback(async (nextCursor?: string) => {
@@ -93,21 +94,6 @@ export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSi
     if (!selectedSiteId && sites[0]) onSelectSite(sites[0].id, true)
   }, [onSelectSite, selectedSiteId, sites])
 
-  async function setDefaultExpiration(value: string) {
-    setSavingSettings(true)
-    setError(null)
-    try {
-      const defaultExpiresInSeconds = value === 'never' ? null : Number(value)
-      const updated = await requestJson<OwnerSettings>('/web/settings', {
-        method: 'POST', body: JSON.stringify({ csrfToken, defaultExpiresInSeconds }),
-      })
-      setSettings((current) => current ? { ...current, ...updated } : current)
-    } catch (cause) {
-      if (isUnauthorized(cause)) onUnauthorized()
-      else setError(messageFrom(cause))
-    } finally { setSavingSettings(false) }
-  }
-
   return (
     <section aria-label={editorOpen ? 'Site workspace' : undefined} aria-labelledby={editorOpen ? undefined : 'sites-heading'} className={editorOpen ? 'flex min-h-0 flex-1 flex-col' : undefined}>
       {!editorOpen && <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -118,21 +104,6 @@ export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSi
         </div>
         <div className="flex flex-wrap items-end gap-2">
           {(loading || sites.length > 0 || selectedSiteId) && <Button disabled={!settings} onClick={() => setCreatingSite(true)}>New site</Button>}
-          <label className="text-xs font-medium text-slate-600">
-            <span className="mb-1.5 block">New sites expire after</span>
-            <select
-              aria-label="New sites expire after"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
-              disabled={!settings || savingSettings}
-              onChange={(event) => void setDefaultExpiration(event.target.value)}
-              value={settings?.defaultExpiresInSeconds === null ? 'never' : String(settings?.defaultExpiresInSeconds ?? '')}
-            >
-              <option value="86400">1 day</option>
-              <option value="604800">7 days</option>
-              <option value="2592000">30 days</option>
-              <option value="never">Never</option>
-            </select>
-          </label>
           <Button aria-label="Refresh site list" onClick={() => void loadSites()} variant="secondary" size="icon">
             <RefreshCw aria-hidden="true" className={`size-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
@@ -255,7 +226,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   onDirtyChange: (dirty: boolean) => void
   onUnauthorized: () => void
 }) {
-  const [site, setSite] = useState<SiteView | null>(null)
+  const [site, setSite] = useState<SiteDetailView | null>(null)
   const [publication, setPublication] = useState<PickedFile[] | null>(null)
   const [deletingPath, setDeletingPath] = useState<string | null>(null)
   const [editorDirty, setEditorDirty] = useState(false)
@@ -265,6 +236,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   const [loading, setLoading] = useState(true)
   const [loadingFiles, setLoadingFiles] = useState(false)
   const [changingVisibility, setChangingVisibility] = useState(false)
+  const [changingAnalytics, setChangingAnalytics] = useState(false)
   const [changingExpiration, setChangingExpiration] = useState(false)
   const [editingExpiration, setEditingExpiration] = useState(false)
   const [expirationPreset, setExpirationPreset] = useState('604800')
@@ -277,7 +249,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
   const loadDetail = useCallback(async () => {
     setError(null)
     try {
-      const nextSite = await requestJson<SiteView>(`/web/sites/${encodeURIComponent(siteId)}`)
+      const nextSite = await requestJson<SiteDetailView>(`/web/sites/${encodeURIComponent(siteId)}`)
       setSite(nextSite)
       if (nextSite.expiresAt && Date.parse(nextSite.expiresAt) <= Date.now()) {
         return
@@ -363,6 +335,20 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
     }
   }
 
+  async function setAnalytics(analytics: boolean) {
+    if (!site) return
+    setChangingAnalytics(true)
+    setError(null)
+    try {
+      await requestJson(`/web/sites/${encodeURIComponent(site.id)}/analytics`, {
+        method: 'POST', body: JSON.stringify({ csrfToken, operationId: crypto.randomUUID(), expectedVersion: site.version, analytics }),
+      })
+      await Promise.all([loadDetail(), onChanged()])
+    } catch (cause) {
+      await reportMutationFailure(cause)
+    } finally { setChangingAnalytics(false) }
+  }
+
   async function deleteSite() {
     if (!site || !deleteCommand || deleting) return
     setDeleting(true)
@@ -416,8 +402,9 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
               </button>}
             </div>
           </div>
+          <div className="flex shrink-0 gap-2 self-start">
           <a
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 self-start rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 focus-visible:ring-offset-2"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 focus-visible:ring-offset-2"
             href={returnPath
               ? `${site.openUrl}${site.openUrl.includes('?') ? '&' : '?'}returnPath=${encodeURIComponent(returnPath)}`
               : site.openUrl}
@@ -427,6 +414,18 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             Open site
             <ArrowUpRight aria-hidden="true" className="size-4" />
           </a>
+          <Button aria-label="Delete site" className="text-red-700 hover:bg-red-50 hover:text-red-800 focus-visible:ring-red-300"
+            disabled={editorDirty || changingVisibility || changingExpiration}
+            onClick={() => {
+              setError(null)
+              setConfirmPublic(false)
+              setEditingExpiration(false)
+              setDeleteCommand({ operationId: crypto.randomUUID(), expectedVersion: site.version })
+            }} variant="ghost">
+            <Trash2 aria-hidden="true" className="size-4" />
+            Delete
+          </Button>
+          </div>
         </div>
 
         <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-4">
@@ -435,33 +434,19 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
           <Metric label="Size" value={formatBytes(site.sizeBytes)} />
           <Metric label="Expires" value={site.expiresAt ? formatDate(site.expiresAt) : 'Never'}>
             <button className="text-xs font-medium text-blue-700 hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
-              disabled={editorDirty || deleting || deleteCommand !== null}
-              onClick={() => { setExpirationPreset(site.expiresAt ? '604800' : 'never'); setEditingExpiration(true) }} type="button">
+              disabled={expired || editorDirty || deleting || deleteCommand !== null}
+              onClick={() => { setError(null); setExpirationPreset(site.expiresAt ? '604800' : 'never'); setEditingExpiration(true) }} type="button">
               Change expiration
             </button>
           </Metric>
         </dl>
-        {editingExpiration && (
-          <div className="mt-4 flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-end">
-            <label className="text-xs font-medium text-slate-600">
-              <span className="mb-1.5 block">Site expiration</span>
-              <select aria-label="Site expiration" className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
-                disabled={editorDirty || changingExpiration || deleting || deleteCommand !== null} onChange={(event) => setExpirationPreset(event.target.value)} value={expirationPreset}>
-                <option value="86400">1 day</option>
-                <option value="604800">7 days</option>
-                <option value="2592000">30 days</option>
-                <option value="never">Never</option>
-              </select>
-            </label>
-            <div className="flex gap-2">
-              <Button disabled={editorDirty || changingExpiration || deleting || deleteCommand !== null} onClick={() => void setExpiration()} size="small">
-                {changingExpiration && <Spinner />}
-                Save expiration
-              </Button>
-              <Button disabled={editorDirty || changingExpiration || deleting || deleteCommand !== null} onClick={() => setEditingExpiration(false)} variant="ghost" size="small">Cancel</Button>
-            </div>
-          </div>
-        )}
+        {editingExpiration && <ExpirationDialog site={site} preset={expirationPreset} onPresetChange={setExpirationPreset}
+          busy={changingExpiration} error={error} onSave={() => void setExpiration()}
+          onClose={() => { setEditingExpiration(false); setError(null) }} />}
+        {editingSubdomain && settings && <SubdomainDialog site={site} csrfToken={csrfToken} contentOrigin={settings.contentOrigin}
+          onClose={() => setEditingSubdomain(false)} onUnauthorized={onUnauthorized}
+          onReload={async () => { await Promise.all([loadDetail(), onChanged()]) }}
+          onSaved={async () => { setEditingSubdomain(false); await Promise.all([loadDetail(), onChanged()]) }} />}
       </div>
 
       <div className="border-b border-slate-100 bg-slate-50/70 p-5 sm:p-6">
@@ -475,7 +460,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             </p>
           </div>
           {site.visibility === 'private' ? (
-            <Button disabled={editorDirty || changingVisibility || deleting || deleteCommand !== null} onClick={() => setConfirmPublic(true)} variant="secondary" size="small">
+            <Button disabled={editorDirty || changingVisibility || deleting || deleteCommand !== null} onClick={() => { setError(null); setConfirmPublic(true) }} variant="secondary" size="small">
               <Globe2 aria-hidden="true" className="size-3.5" />
               Make public
             </Button>
@@ -486,19 +471,24 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             </Button>
           )}
         </div>
-        {confirmPublic && (
-          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4" role="alert">
-            <p className="text-sm font-semibold text-amber-950">Make this site public?</p>
-            <p className="mt-1 text-xs leading-5 text-amber-800">Anyone can view and download all files without signing in.</p>
-            <div className="mt-3 flex gap-2">
-              <Button disabled={editorDirty || changingVisibility || deleting || deleteCommand !== null} onClick={() => void setVisibility('public')} size="small">
-                {changingVisibility && <Spinner />}
-                Confirm public access
-              </Button>
-              <Button disabled={editorDirty || changingVisibility || deleting || deleteCommand !== null} onClick={() => setConfirmPublic(false)} variant="ghost" size="small">Cancel</Button>
-            </div>
-          </div>
-        )}
+        {site.warnings?.includes('privacy_link_missing') && <div role="note" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950">
+          <p className="text-sm font-medium">This public site does not link to your privacy policy.</p>
+          <p className="mt-1 text-xs leading-5 text-amber-900">Add this footer to <span className="font-mono">index.html</span>, or ask your agent to: it reads the requirement from Agent Pages.</p>
+          <p className="mt-2 break-all rounded-md bg-white/70 px-2.5 py-1.5 font-mono text-xs text-amber-950">{'<footer><a href="/_agent/privacy">Privacy</a></footer>'}</p>
+        </div>}
+        {confirmPublic && <Dialog label="Confirm public access" title={<>Make “{site.name}” public?</>} busy={changingVisibility}
+          onClose={() => { setConfirmPublic(false); setError(null) }}
+          actions={<>
+            <Button disabled={editorDirty || changingVisibility} onClick={() => void setVisibility('public')}>
+              {changingVisibility && <Spinner />}
+              Make site public
+            </Button>
+            <Button data-autofocus disabled={changingVisibility} onClick={() => { setConfirmPublic(false); setError(null) }} variant="secondary">Cancel</Button>
+          </>}>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Anyone can view and download all files without signing in.</p>
+          <p className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-slate-600">{site.url}</p>
+          {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
+        </Dialog>}
       </div>
 
       <div className="p-5 sm:p-6">
@@ -512,7 +502,7 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             Export ZIP
           </a>
         </div>
-        {error && !deleteCommand && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
+        {error && !deleteCommand && !confirmPublic && !editingExpiration && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
         {expired ? (
           <p className="mt-4 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">This site has expired. Its files are no longer available.</p>
         ) : <PublicationPicker disabled={!settings} onPick={setPublication}><section aria-label="Site files" className="mt-4 overflow-hidden rounded-lg border border-slate-200">
@@ -520,53 +510,37 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
             <p className="text-xs text-slate-600">Open a file to view or edit it in the workspace.</p>
             <Button variant="secondary" size="small" onClick={() => onOpenEditor(site.id)}>Open file editor<ArrowUpRight aria-hidden="true" className="size-3.5" /></Button>
           </div>
-          <div className="divide-y divide-slate-100">{files.map((file) => <div key={file.path} className="flex items-center"><button type="button" onClick={() => onOpenEditor(site.id, file.path)} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-500">
+          <div className="max-h-96 overflow-y-auto"><div className="divide-y divide-slate-100">{files.map((file) => <div key={file.path} className="flex items-center"><button type="button" onClick={() => onOpenEditor(site.id, file.path)} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-500">
             <FileCode2 aria-hidden="true" className="size-4 shrink-0 text-slate-400" /><span className="min-w-0 flex-1 break-all font-mono text-xs text-slate-800">{file.path}</span><span className="shrink-0 text-xs text-slate-500">{formatBytes(file.sizeBytes)}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0 text-slate-400" />
           </button><Button className="mr-2 shrink-0" variant="ghost" size="icon" aria-label={`Delete ${file.path}`} title={file.path === 'index.html' ? 'index.html is required and cannot be deleted.' : `Delete ${file.path}`} disabled={file.path === 'index.html'} onClick={() => setDeletingPath(file.path)}><Trash2 aria-hidden="true" className="size-4" /></Button></div>)}</div>
-          {fileCursor && <div className="border-t border-slate-100 p-3"><Button variant="ghost" size="small" disabled={loadingFiles} onClick={() => void loadMoreFiles()}>{loadingFiles && <Spinner />}Load more files</Button></div>}
+          {fileCursor && <div className="border-t border-slate-100 p-3"><Button variant="ghost" size="small" disabled={loadingFiles} onClick={() => void loadMoreFiles()}>{loadingFiles && <Spinner />}Load more files</Button></div>}</div>
         </section><p className="mt-2 text-xs text-slate-500">index.html is required and cannot be deleted.</p></PublicationPicker>}
         {publicationDialogs}
-        {editingSubdomain && settings && <SubdomainDialog site={site} csrfToken={csrfToken} contentOrigin={settings.contentOrigin}
-          onClose={() => setEditingSubdomain(false)} onUnauthorized={onUnauthorized}
-          onReload={async () => { await Promise.all([loadDetail(), onChanged()]) }}
-          onSaved={async () => { setEditingSubdomain(false); await Promise.all([loadDetail(), onChanged()]) }} />}
 
+      </div>
+      <div className="border-t border-slate-100 p-5 sm:p-6">
+        <StatsPanel site={site} onUnauthorized={onUnauthorized} controls={!expired && <Button size="small" variant="secondary"
+          disabled={editorDirty || changingAnalytics || changingVisibility || deleting || deleteCommand !== null
+            // Statistics need a privacy policy to turn on; turning them off always works.
+            || (!site.analytics && !settings?.privacyPolicy)}
+          onClick={() => void setAnalytics(!site.analytics)}>
+          {changingAnalytics && <Spinner />}
+          {site.analytics ? 'Turn off statistics' : 'Turn on statistics'}
+        </Button>} />
       </div>
       {!expired && <RevisionHistory site={site} dirty={editorDirty} onRestored={async () => { await Promise.all([loadDetail(), onChanged()]) }} onUnauthorized={onUnauthorized} />}
-      <div className="border-t border-slate-100 p-5 sm:p-6">
-        <h3 className="text-sm font-semibold text-slate-900">Delete site</h3>
-        <p className="mt-1 text-xs leading-5 text-slate-500">Permanently remove this site and all its files.</p>
-        {deleteCommand ? (
-          <dialog aria-label="Confirm site deletion"
-            className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-lg border border-red-200 bg-red-50 p-5 shadow-xl backdrop:bg-slate-950/40"
-            ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal() }}
-            onCancel={(event) => {
-              if (deleting) event.preventDefault()
-              else setDeleteCommand(null)
-            }}>
-
-            <p className="break-words text-sm font-semibold text-red-950">Delete “{site.name}” permanently?</p>
-            <p className="mt-1 text-xs leading-5 text-red-800">Its URL will stop working. This cannot be undone. Export a ZIP first if you need a copy.</p>
-            {error && <div className="mt-3"><ErrorMessage>{error}</ErrorMessage></div>}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button disabled={deleting} onClick={() => void deleteSite()} variant="danger" size="small">
-                {deleting && <Spinner />}
-                Delete permanently
-              </Button>
-              <Button autoFocus disabled={deleting} onClick={() => setDeleteCommand(null)} variant="ghost" size="small">Cancel deletion</Button>
-            </div>
-          </dialog>
-        ) : (
-          <Button className="mt-3" disabled={editorDirty || changingVisibility || changingExpiration} onClick={() => {
-            setConfirmPublic(false)
-            setEditingExpiration(false)
-            setDeleteCommand({ operationId: crypto.randomUUID(), expectedVersion: site.version })
-          }} variant="danger" size="small">
-            <Trash2 aria-hidden="true" className="size-3.5" />
-            Delete site
+      {deleteCommand && <Dialog label="Confirm site deletion" title={<>Delete “{site.name}” permanently?</>} busy={deleting}
+        onClose={() => setDeleteCommand(null)}
+        actions={<>
+          <Button disabled={deleting} onClick={() => void deleteSite()} variant="danger">
+            {deleting && <Spinner />}
+            Delete permanently
           </Button>
-        )}
-      </div>
+          <Button data-autofocus disabled={deleting} onClick={() => setDeleteCommand(null)} variant="secondary">Cancel deletion</Button>
+        </>}>
+        <p className="mt-2 text-sm leading-6 text-slate-600">Its URL will stop working. This cannot be undone. Export a ZIP first if you need a copy.</p>
+        {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
+      </Dialog>}
     </article>
   )
 }
@@ -591,4 +565,51 @@ function Metric({ label, value, children }: { label: string; value: string; chil
       <dd className="mt-1.5 flex flex-wrap items-center gap-2 text-sm font-medium text-slate-800">{value}{children}</dd>
     </div>
   )
+}
+
+const expirationPresets = [
+  { value: '86400', label: '1 day' },
+  { value: '604800', label: '7 days' },
+  { value: '2592000', label: '30 days' },
+  { value: 'never', label: 'Never' },
+]
+
+function ExpirationDialog({ site, preset, onPresetChange, busy, error, onSave, onClose }: {
+  site: SiteView
+  preset: string
+  onPresetChange: (preset: string) => void
+  busy: boolean
+  error: string | null
+  onSave: () => void
+  onClose: () => void
+}) {
+  // Presets count from the moment of saving, so preview the resulting date from now.
+  const [now] = useState(() => Date.now())
+  return <Dialog label="Change expiration" title="Change expiration" busy={busy} onClose={onClose}
+    actions={<>
+      <Button disabled={busy} onClick={onSave}>{busy && <Spinner />}Save expiration</Button>
+      <Button data-autofocus disabled={busy} onClick={onClose} variant="secondary">Cancel</Button>
+    </>}>
+    <p className="mt-2 text-sm leading-6 text-slate-600">
+      {site.expiresAt ? <>“{site.name}” currently expires on {formatDate(site.expiresAt)}.</> : <>“{site.name}” currently never expires.</>}
+      {' '}When it expires, its URL stops working and its files are removed.
+    </p>
+    <fieldset className="mt-4">
+      <legend className="sr-only">Site expiration</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {expirationPresets.map((option) => <label key={option.value}
+          className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 transition-colors hover:bg-slate-50 has-[:checked]:border-slate-900 has-[:checked]:bg-slate-50 has-[:disabled]:cursor-not-allowed has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-slate-300">
+          <input className="mt-0.5 accent-slate-900 focus-visible:outline-none" type="radio" name="site-expiration" value={option.value}
+            checked={preset === option.value} disabled={busy} onChange={() => onPresetChange(option.value)} />
+          <span>
+            <span className="block text-sm font-medium text-slate-900">{option.label}</span>
+            <span className="mt-0.5 block text-xs text-slate-500">
+              {option.value === 'never' ? 'Keep the site until you delete it' : `Expires ${formatDate(new Date(now + Number(option.value) * 1000).toISOString())}`}
+            </span>
+          </span>
+        </label>)}
+      </div>
+    </fieldset>
+    {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
+  </Dialog>
 }

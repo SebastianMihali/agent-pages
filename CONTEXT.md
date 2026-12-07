@@ -9,7 +9,7 @@ A named collection of static files with a stable identity and a visitor URL. Upd
 _Avoid_: Page when referring to the entire site, project, app
 
 **Site subdomain**:
-An optional label chosen by the owner that forms the site's origin under the content base domain, such as `portfolio.sites.example.com`. While set, it is the site's canonical URL; only one live site holds a given subdomain, and renaming, deleting or expiring the site releases it.
+An optional label chosen by the owner that forms the site's origin under the content base domain, such as `portfolio.sites.example.com`. While set, it is the site's canonical URL; only one live site holds a given subdomain, and changing it, deleting the site or letting it expire releases the name.
 _Avoid_: Custom domain, which would be a hostname outside the content base domain; slug
 
 **Site file**:
@@ -51,6 +51,22 @@ _Avoid_: Owner when referring to installation administration
 **Visitor**:
 A person viewing a site's published content. Permission to view a site does not grant permission to manage it.
 _Avoid_: User when the viewing role matters
+
+**Page view**:
+A visitor's top-level navigation to an HTML page of a public site that returned the page. Asset requests, redirects and 404s are not page views.
+_Avoid_: Hit, request
+
+**Privacy policy**:
+The owner's single notice to visitors about personal data, served on every site at `/_agent/privacy`. Statistics require one.
+_Avoid_: Cookie policy, since public sites set no cookies
+
+**Publishing requirement**:
+Something the owner requires every public site to contain, currently a link to the privacy policy. A site missing one is still published, with a warning.
+_Avoid_: Validation, because it never blocks a change
+
+**Daily visitor**:
+A visitor recognized within one site and one UTC day without cookies. The same person on another day or site is another daily visitor.
+_Avoid_: Unique visitor or user over periods longer than a day
 
 **Private site**:
 A site whose pages and assets are visible only to its authenticated owner. Every newly created site is private.

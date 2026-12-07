@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseConfig } from '../config'
 import { createSiteModule, type SiteModule, type SiteModuleOptions } from '.'
+import { createSettings } from '../settings'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
@@ -24,7 +25,7 @@ async function fixture(overrides: Record<string, string> = {}, options: SiteModu
   sql.pragma('foreign_keys = ON')
   const database = { sql, close: () => sql.close() }
   const sites = await createSiteModule(config, database, options)
-  return { dataDir, sql, sites, owner: { ownerId: 'owner-1' } }
+  return { dataDir, sql, sites, settings: createSettings(database), owner: { ownerId: 'owner-1' } }
 }
 
 async function text(file: Awaited<ReturnType<SiteModule['openOwnedFile']>>) {
@@ -42,20 +43,10 @@ describe('complete site revisions', () => {
     await sites.close(); sql.close()
   })
 
-  it('gets and sets the owner expiration default and rejects values outside the preset allowlist', async () => {
-    const { sites, sql, owner } = await fixture()
-    expect(await sites.getOwnerSettings(owner)).toEqual({ defaultExpiresInSeconds: 604_800 })
-    expect(await sites.setOwnerSettings(owner, { defaultExpiresInSeconds: null })).toEqual({ defaultExpiresInSeconds: null })
-    expect(await sites.getOwnerSettings(owner)).toEqual({ defaultExpiresInSeconds: null })
-    expect(await sites.setOwnerSettings(owner, { defaultExpiresInSeconds: 86_400 })).toEqual({ defaultExpiresInSeconds: 86_400 })
-    await expect(sites.setOwnerSettings(owner, { defaultExpiresInSeconds: 60 })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
-    await sites.close(); sql.close()
-  })
-
   it('applies the current owner default while explicit null and numbers take precedence', async () => {
     const instant = new Date('2026-01-01T00:00:00Z')
-    const { sites, sql, owner } = await fixture({}, { now: () => instant })
-    await sites.setOwnerSettings(owner, { defaultExpiresInSeconds: 86_400 })
+    const { sites, settings, sql, owner } = await fixture({}, { now: () => instant })
+    settings.update(owner, { defaultExpiresInSeconds: 86_400 })
     const inherited = await sites.createSite(owner, {
       operationId: crypto.randomUUID(), name: 'Inherited', files: [{ path: 'index.html', content: 'one day' }],
     })
@@ -72,10 +63,10 @@ describe('complete site revisions', () => {
   })
 
   it('replays an omitted-expiration creation after the owner default changes', async () => {
-    const { sites, sql, owner } = await fixture()
+    const { sites, settings, sql, owner } = await fixture()
     const command = { operationId: crypto.randomUUID(), name: 'Stable default', files: [{ path: 'index.html', content: 'same' }] }
     const created = await sites.createSite(owner, command)
-    await sites.setOwnerSettings(owner, { defaultExpiresInSeconds: 86_400 })
+    settings.update(owner, { defaultExpiresInSeconds: 86_400 })
     expect(await sites.createSite(owner, command)).toEqual(created)
     await expect(sites.createSite(owner, { ...command, files: [{ path: 'index.html', content: 'changed' }] }))
       .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' })
@@ -88,17 +79,15 @@ describe('complete site revisions', () => {
     const config = parseConfig({ NODE_ENV: 'test', APP_ORIGIN: 'https://app.example.com', CONTENT_BASE_DOMAIN: 'sites.example.com', DATA_DIR: dataDir,
       ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'aa'.repeat(16)}$${'bb'.repeat(32)}`, MIN_FREE_DISK_MB: '1' })
     const reopened = new Database(join(dataDir, 'database.sqlite')); const instant = new Date('2026-01-01T00:00:00Z')
-    const active: { module?: SiteModule } = {}; let changeDefault = true
-    const module = await createSiteModule(config, { sql: reopened, close: () => reopened.close() }, { now: () => instant,
-      async fault(point) {
+    const settings = createSettings({ sql: reopened }); let changeDefault = true
+    const module = await createSiteModule(config, { sql: reopened, close: () => reopened.close() }, { now: () => instant, settings,
+      fault(point) {
         if (changeDefault && point === 'after-finalize') {
           changeDefault = false
-          if (!active.module) throw new Error('Site module is unavailable')
-          await active.module.setOwnerSettings(owner, { defaultExpiresInSeconds: 86_400 })
+          settings.update(owner, { defaultExpiresInSeconds: 86_400 })
         }
       },
     })
-    active.module = module
     const created = await module.createSite(owner, {
       operationId: crypto.randomUUID(), name: 'Commit default', files: [{ path: 'index.html', content: 'one day' }],
     })
@@ -201,13 +190,13 @@ describe('complete site revisions', () => {
       operationId: crypto.randomUUID(), name: 'Before settings', expiresInSeconds: 120, files: [{ path: 'index.html', content: 'preserved' }],
     })
     await sites.close()
-    sql.exec("DROP TABLE owner_settings; DELETE FROM __migrations WHERE name='0004_owner_settings'")
+    sql.exec("DROP TABLE owner_settings; DELETE FROM __migrations WHERE name IN ('0004_owner_settings','0008_owner_privacy')")
     sql.close()
     const config = parseConfig({ NODE_ENV: 'test', APP_ORIGIN: 'https://app.example.com', CONTENT_BASE_DOMAIN: 'sites.example.com', DATA_DIR: dataDir,
       ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'aa'.repeat(16)}$${'bb'.repeat(32)}`, MIN_FREE_DISK_MB: '1' })
     const reopened = new Database(join(dataDir, 'database.sqlite'))
     const migrated = await createSiteModule(config, { sql: reopened, close: () => reopened.close() }, { now: () => instant })
-    expect(await migrated.getOwnerSettings(owner)).toEqual({ defaultExpiresInSeconds: 604_800 })
+    expect(createSettings({ sql: reopened }).get(owner.ownerId)).toMatchObject({ defaultExpiresInSeconds: 604_800 })
     expect((await migrated.getSite(owner, created.site.id)).expiresAt).toBe(created.site.expiresAt)
     expect(reopened.prepare("SELECT name FROM __migrations WHERE name='0004_owner_settings'").get()).toEqual({ name: '0004_owner_settings' })
     await migrated.close(); reopened.close()

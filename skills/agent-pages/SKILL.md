@@ -1,9 +1,15 @@
 ---
 name: agent-pages
-description: Create and update static sites on an existing Agent Pages installation through its MCP tools, and manage expiration and private or public visibility.
+description: Create and update static sites on an existing Agent Pages installation through its MCP tools, follow the owner's publishing requirements such as the privacy policy link, and manage expiration, visibility and statistics.
 ---
 
 Use the configured Agent Pages MCP server. If it is absent, obtain the installation's application URL and have the owner provision a personal API key through its web interface. Configure the client's bearer token through an environment variable; keep the value out of prompts, output and project files. Browser cookies and private-site grants are not API credentials.
+
+## Publishing requirements
+
+Call `get_publishing_requirements` before creating or updating a site. When `privacyPolicy` is not null, every public site must link to the owner's privacy policy at `/_agent/privacy`: add the returned `footer` to the root `index.html`, or a link with the same `href` to the site's existing footer, and to the site's other HTML pages. Add it to private sites too, so they are ready when the user makes them public. Agent Pages serves that page on every site; never create a file under `_agent`. When `privacyPolicy` is null, no link is required.
+
+A result with `warnings: ["privacy_link_missing"]` means the public site's `index.html` lacks the link. The change was still applied: fix it with `write_files` and tell the user. Never remove an existing privacy link.
 
 ## Create and update
 
@@ -28,6 +34,10 @@ Use `set_site_expiration` with the current version and a fresh operation ID to e
 Use `set_site_subdomain` with the current version and a fresh operation ID when the user asks to serve a site at `<subdomain>.<content domain>`, or pass `null` to return to the generated host. A subdomain is one lowercase DNS label (letters, digits, hyphens; up to 63 characters). The returned `url` becomes the site's address; old links to a previous subdomain stop working, so report the new URL. `SUBDOMAIN_TAKEN` means another live site uses the name: ask the user for another instead of changing that site. Chosen names are guessable, so anyone can learn that a private site exists at one, though not read it.
 
 Use `delete_site` for a requested whole-site deletion, with its current version and a fresh operation ID. A successful tombstone makes the site inaccessible immediately; `cleanupPending` describes disk reclamation at the time of that result. Retrying that operation returns its original receipt even after cleanup.
+
+## Statistics
+
+Use `get_site_stats` when the user asks how a site is doing. Pass `siteId` for one site, or omit it for all active sites, and `days` from 1 to 365 (default 30). Only public sites with statistics turned on are measured; `collecting` says whether new visits are being counted. Statistics are off for new sites unless the owner's default turns them on. Turn them on with `set_site_analytics` (or `analytics: true` in `create_site`) only when the user asks. They need the owner's privacy policy: `PRIVACY_POLICY_REQUIRED` means the owner must configure it in the dashboard Settings first; you cannot do it for them. Visitors are counted once per site and UTC day, so the visitor total of a range is a sum of daily visitors, not distinct people. Report the numbers as given; do not infer individual behavior from them.
 
 ## Constraints and completion
 

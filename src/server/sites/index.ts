@@ -1,6 +1,7 @@
 import type { AppConfig } from '../config'
 import type { AppDatabase } from '../db'
 import type { Principal } from '../errors'
+import type { Settings } from '../settings'
 
 export type Visibility = 'private' | 'public'
 
@@ -26,6 +27,8 @@ export type SiteView = Readonly<{
   expiresAt: string | null
   sizeBytes: number
   fileCount: number
+  /** Whether visits are counted while the site is public. */
+  analytics: boolean
 }>
 
 export type ManifestEntry = Readonly<{
@@ -77,8 +80,6 @@ export type MutationReceipt = Readonly<{
   operationExpiresAt: string
 }>
 
-export type OwnerSettings = Readonly<{ defaultExpiresInSeconds: number | null }>
-
 export type CreateResult = MutationReceipt & Readonly<{ site: SiteView }>
 export type FileMutationResult = MutationReceipt & Readonly<{
   site: SiteView
@@ -111,6 +112,7 @@ export interface RevisionLease {
     ownerId: string
     visibility: Visibility
     visibilityGeneration: number
+    analytics: boolean
     expiresAt: Date | null
   }>
   readonly revisionId: string
@@ -132,14 +134,13 @@ export interface SiteModule {
     revisionId: string
     body: ReadableStream<Uint8Array>
   }>>
-  getOwnerSettings(principal: Principal): Promise<OwnerSettings>
-  setOwnerSettings(principal: Principal, settings: OwnerSettings): Promise<OwnerSettings>
   createSite(principal: Principal, command: Readonly<{
     operationId: string
     name: string
     files: readonly FileInput[]
     maximumUploadBytes?: number
     expiresInSeconds?: number | null
+    analytics?: boolean
     subdomain?: string | null
   }>): Promise<CreateResult>
   listSites(principal: Principal, query?: Readonly<{ cursor?: string; limit?: number }>): Promise<Readonly<{
@@ -165,6 +166,12 @@ export interface SiteModule {
     siteId: string
     expectedVersion: number
     visibility: Visibility
+  }>): Promise<SiteMutationResult>
+  setAnalytics(principal: Principal, command: Readonly<{
+    operationId: string
+    siteId: string
+    expectedVersion: number
+    analytics: boolean
   }>): Promise<SiteMutationResult>
   setExpiration(principal: Principal, command: Readonly<{
     operationId: string
@@ -212,6 +219,8 @@ export interface SiteModule {
 export type SiteModuleFaultPoint = 'before-revision-file-copy' | 'after-stage' | 'after-finalize' | 'after-commit' | 'after-list-lease' | 'before-restore-commit'
 export type SiteModuleOptions = Readonly<{
   now?: () => Date
+  /** Owner defaults for new sites; read from the same database when omitted. */
+  settings?: Settings
   fault?: (point: SiteModuleFaultPoint) => void | Promise<void>
 }>
 

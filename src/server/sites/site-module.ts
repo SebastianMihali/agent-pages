@@ -15,7 +15,7 @@ import type {
   ContentHost, CreateResult, DeleteResult, FileInput, FileMutationResult, ManifestEntry, RevisionLease,
   SiteModule, SiteModuleOptions, SiteMutationResult, SiteView, SiteOverview,
 } from '.'
-import { allowedDefaultExpiresInSeconds, initialDefaultExpiresInSeconds } from './expiration'
+import { createSettings } from '../settings'
 import { streamZip } from './zip-export'
 import { sitePathProblem } from '../../shared/site-file'
 import { generatedSiteHostLabel, normalizeSiteSubdomain, siteSubdomainProblem } from '../../shared/site-subdomain'
@@ -37,6 +37,7 @@ type SiteRow = {
   id: string; owner_id: string; name: string; visibility: 'private' | 'public'; visibility_generation: number; version: number
   active_revision_id: string; lifecycle: 'active' | 'tombstoned'; created_at_ms: number; updated_at_ms: number
   expires_at_ms: number | null; deletion_reason: 'explicit' | 'expired' | null; size_bytes: number; file_count: number
+  analytics: 0 | 1
   subdomain: string | null
 }
 type ReceiptRow = { fingerprint_sha256: string; result_json: string }
@@ -121,8 +122,6 @@ function migrate(sql: AppDatabase['sql']) {
       PRIMARY KEY(owner_id,operation_id));
     CREATE INDEX IF NOT EXISTS site_operation_receipts_expiry ON site_operation_receipts(expires_at_ms);
     INSERT OR IGNORE INTO __migrations(name) VALUES ('0003_site_publication');
-    CREATE TABLE IF NOT EXISTS owner_settings (owner_id TEXT PRIMARY KEY, default_expires_in_seconds INTEGER, updated_at_ms INTEGER NOT NULL);
-    INSERT OR IGNORE INTO __migrations(name) VALUES ('0004_owner_settings');
   `)
   sql.transaction(() => {
     if (sql.prepare('SELECT 1 FROM __migrations WHERE name=?').get('0005_revision_history')) return
@@ -136,13 +135,20 @@ function migrate(sql: AppDatabase['sql']) {
     `)
   })()
   sql.transaction(() => {
-    if (sql.prepare('SELECT 1 FROM __migrations WHERE name=?').get('0006_site_subdomain')) return
+    if (sql.prepare('SELECT 1 FROM __migrations WHERE name=?').get('0007_site_analytics')) return
+    sql.exec(`
+      ALTER TABLE sites ADD COLUMN analytics INTEGER NOT NULL DEFAULT 0 CHECK(analytics IN (0,1));
+      INSERT INTO __migrations(name) VALUES ('0007_site_analytics');
+    `)
+  })()
+  sql.transaction(() => {
+    if (sql.prepare('SELECT 1 FROM __migrations WHERE name=?').get('0009_site_subdomain')) return
     // Only live sites hold a subdomain; an expired site still marked active
     // releases it when another site claims the name.
     sql.exec(`
       ALTER TABLE sites ADD COLUMN subdomain TEXT;
       CREATE UNIQUE INDEX sites_live_subdomain ON sites(subdomain) WHERE lifecycle='active' AND subdomain IS NOT NULL;
-      INSERT INTO __migrations(name) VALUES ('0006_site_subdomain');
+      INSERT INTO __migrations(name) VALUES ('0009_site_subdomain');
     `)
   })()
 }
@@ -205,6 +211,8 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
   const locks = new Map<string, LockEntry>()
   const operationLocks = new Map<string, LockEntry>()
   const revisionGate = new Mutex()
+  // Settings are plain rows in the same database, so a separate instance reads the same values.
+  const settings = options.settings ?? createSettings(database, { now: options.now })
   const quotaGate = new Mutex()
   const shutdown = new AbortController()
   const leases = new Map<string, number>()
@@ -263,6 +271,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     id: row.id, name: row.name, visibility: row.visibility, version: row.version, revisionId: row.active_revision_id,
     subdomain: row.subdomain, url: siteOrigin(config, row.subdomain ?? row.id), openUrl: `${config.appOrigin}/sites/${row.id}/open`, createdAt: iso(row.created_at_ms),
     updatedAt: iso(row.updated_at_ms), expiresAt: row.expires_at_ms === null ? null : iso(row.expires_at_ms), sizeBytes: row.size_bytes, fileCount: row.file_count,
+    analytics: row.analytics === 1,
   })
   const liveSite = "lifecycle='active' AND (expires_at_ms IS NULL OR expires_at_ms>?)"
   // Called inside the committing transaction. A subdomain belongs to at most one
@@ -502,20 +511,9 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       })
   }
 
-  const ownerSettings = (ownerId: string) => {
-    const row = sql.prepare('SELECT default_expires_in_seconds AS defaultExpiresInSeconds FROM owner_settings WHERE owner_id=?')
-      .get(ownerId) as { defaultExpiresInSeconds: number | null } | undefined
-    return row ?? { defaultExpiresInSeconds: initialDefaultExpiresInSeconds }
-  }
-  const getOwnerSettings: SiteModule['getOwnerSettings'] = async (principal) => ownerSettings(principal.ownerId)
-  const setOwnerSettings: SiteModule['setOwnerSettings'] = async (principal, settings) => {
-    if (!allowedDefaultExpiresInSeconds.has(settings.defaultExpiresInSeconds)) {
-      throw new DomainError('INVALID_INPUT', 'Default expiration must be 86400, 604800, 2592000 seconds or null')
-    }
-    await revisionGate.run(async () => sql.prepare(`INSERT INTO owner_settings(owner_id,default_expires_in_seconds,updated_at_ms) VALUES (?,?,?)
-      ON CONFLICT(owner_id) DO UPDATE SET default_expires_in_seconds=excluded.default_expires_in_seconds,updated_at_ms=excluded.updated_at_ms`)
-      .run(principal.ownerId, settings.defaultExpiresInSeconds, now()))
-    return { defaultExpiresInSeconds: settings.defaultExpiresInSeconds }
+  // Statistics need a privacy policy that tells visitors about them.
+  const requirePrivacyPolicy = (ownerId: string) => {
+    if (!settings.get(ownerId).privacyPolicy) throw new DomainError('PRIVACY_POLICY_REQUIRED', 'Configure a privacy policy in Settings before turning statistics on')
   }
 
   const createSite: SiteModule['createSite'] = (principal, command) => mutation(principal, command.operationId, undefined, async () => {
@@ -530,7 +528,9 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     // replays as the same request even after the owner changes the default.
     // An omitted subdomain is left out so earlier receipts keep their fingerprint.
     const expires = requestedExpires === undefined ? 'default' : requestedExpires
-    const createFingerprint = (files: ReturnType<typeof digestPairs>) => stableFingerprint({ kind: 'create', name, expires, files, ...(subdomain ? { subdomain } : {}) })
+    if (command.analytics !== undefined && typeof command.analytics !== 'boolean') throw new DomainError('INVALID_INPUT', 'Analytics must be true or false')
+    const analytics = command.analytics ?? 'default'
+    const createFingerprint = (files: ReturnType<typeof digestPairs>) => stableFingerprint({ kind: 'create', name, expires, analytics, files, ...(subdomain ? { subdomain } : {}) })
     const immediateEntries = textManifestEntries(command.files)
     if (immediateEntries) {
       const immediateFingerprint = createFingerprint(digestPairs(immediateEntries))
@@ -545,6 +545,8 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       const fingerprint = createFingerprint(digestPairs(sorted))
       const existing = receipt(principal.ownerId, command.operationId, fingerprint) as CreateResult | undefined
       if (existing) return existing
+      // After the replay lookups: a stored creation replays even if the policy was removed since.
+      if (command.analytics) requirePrivacyPolicy(principal.ownerId)
       const releaseReceipt = await admitReceipt()
       try {
       const total = sorted.reduce((sum, entry) => sum + entry.sizeBytes, 0)
@@ -559,16 +561,20 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       try {
         await revisionGate.run(async () => sql.transaction(() => {
           const timestamp = now()
-          // The owner default is resolved in the transaction that commits the site.
-          const lifetime = requestedExpires === undefined ? ownerSettings(principal.ownerId).defaultExpiresInSeconds : requestedExpires
+          // Owner defaults are resolved in the transaction that commits the site.
+          const defaults = settings.get(principal.ownerId)
+          const lifetime = requestedExpires === undefined ? defaults.defaultExpiresInSeconds : requestedExpires
+          if (command.analytics) requirePrivacyPolicy(principal.ownerId)
+          const measured = command.analytics ?? defaults.defaultAnalytics
           const row: SiteRow = { id: siteId, owner_id: principal.ownerId, name, visibility: 'private', visibility_generation: 1, version: 1,
             active_revision_id: revisionId, lifecycle: 'active', created_at_ms: timestamp, updated_at_ms: timestamp,
-            expires_at_ms: lifetime === null ? null : timestamp + lifetime * 1000, deletion_reason: null, size_bytes: total, file_count: sorted.length, subdomain }
+            expires_at_ms: lifetime === null ? null : timestamp + lifetime * 1000, deletion_reason: null, size_bytes: total, file_count: sorted.length,
+            analytics: measured ? 1 : 0, subdomain }
           result = { site: view(row), operationId: command.operationId, operationExpiresAt: iso(timestamp + receiptLifetimeMs) }
           if (subdomain) claimSubdomain(siteId, subdomain, timestamp)
           sql.prepare('INSERT INTO site_ids VALUES (?,?,?)').run(siteId, principal.ownerId, timestamp)
-          sql.prepare("INSERT INTO sites(id,owner_id,name,visibility,visibility_generation,version,active_revision_id,lifecycle,created_at_ms,updated_at_ms,expires_at_ms,size_bytes,file_count,subdomain) VALUES (?,?,?,'private',1,1,?,'active',?,?,?,?,?,?)")
-            .run(siteId, principal.ownerId, name, revisionId, timestamp, timestamp, row.expires_at_ms, total, sorted.length, subdomain)
+          sql.prepare("INSERT INTO sites(id,owner_id,name,visibility,visibility_generation,version,active_revision_id,lifecycle,created_at_ms,updated_at_ms,expires_at_ms,size_bytes,file_count,analytics,subdomain) VALUES (?,?,?,'private',1,1,?,'active',?,?,?,?,?,?,?)")
+            .run(siteId, principal.ownerId, name, revisionId, timestamp, timestamp, row.expires_at_ms, total, sorted.length, row.analytics, subdomain)
           sql.prepare('INSERT INTO site_revisions(site_id,id,size_bytes,file_count,created_at_ms,published_version,last_activated_version,last_activated_at_ms) VALUES (?,?,?,?,?,1,1,?)').run(siteId, revisionId, total, sorted.length, timestamp, timestamp)
           saveReceipt(principal.ownerId, command.operationId, 'create', siteId, fingerprint, result, timestamp)
         })())
@@ -733,6 +739,33 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     } finally { await releaseReceipt() }
   })
 
+  const setAnalytics: SiteModule['setAnalytics'] = (principal, command) => mutation(principal, command.operationId, command.siteId, async () => {
+    if (typeof command.analytics !== 'boolean') throw new DomainError('INVALID_INPUT', 'Analytics must be true or false')
+    const fingerprint = stableFingerprint({ kind: 'analytics', siteId: command.siteId, expectedVersion: command.expectedVersion, analytics: command.analytics })
+    const existing = receipt(principal.ownerId, command.operationId, fingerprint) as SiteMutationResult | undefined
+    if (existing) return existing
+    const releaseReceipt = await admitReceipt()
+    try {
+    const row = siteRow(principal.ownerId, command.siteId)
+    if (row.version !== command.expectedVersion) throw new DomainError('VERSION_CONFLICT', 'Site version does not match', { currentVersion: row.version })
+    const timestamp = now(); const value = command.analytics ? 1 : 0; const changed = row.analytics !== value
+    if (changed && command.analytics) requirePrivacyPolicy(principal.ownerId)
+    const updated = { ...row, analytics: value as 0 | 1, version: changed ? row.version + 1 : row.version, updated_at_ms: changed ? timestamp : row.updated_at_ms }
+    const result: SiteMutationResult = { site: view(updated), operationId: command.operationId, operationExpiresAt: iso(timestamp + receiptLifetimeMs) }
+    await revisionGate.run(async () => sql.transaction(() => {
+      ensureMutable(principal.ownerId, row.id, command.expectedVersion, timestamp)
+      if (changed) {
+        const update = sql.prepare("UPDATE sites SET analytics=?,version=?,updated_at_ms=? WHERE id=? AND owner_id=? AND lifecycle='active' AND version=? AND (expires_at_ms IS NULL OR expires_at_ms>?)")
+          .run(value, updated.version, updated.updated_at_ms, row.id, principal.ownerId, row.version, timestamp)
+        if (update.changes !== 1) ensureMutable(principal.ownerId, row.id, command.expectedVersion, timestamp)
+      }
+      saveReceipt(principal.ownerId, command.operationId, 'analytics', row.id, fingerprint, result, timestamp)
+    })())
+    if (changed) audit({ event: 'site_analytics_changed', ownerId: principal.ownerId, siteId: row.id, operationId: command.operationId, analytics: command.analytics })
+    return result
+    } finally { await releaseReceipt() }
+  })
+
   const setExpiration: SiteModule['setExpiration'] = (principal, command) => mutation(principal, command.operationId, command.siteId, async () => {
     const seconds = command.expiresInSeconds
     if (seconds !== null && (!Number.isInteger(seconds) || seconds < 60 || seconds > 2_592_000)) throw new DomainError('INVALID_INPUT', 'Expiration must be between 60 and 2592000 seconds or null')
@@ -828,7 +861,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     const entries = lifetime === 'revision' ? new Map(manifest.files.map((entry) => [entry.path, entry])) : undefined
     const finishFile = lifetime === 'file' ? release : async () => {}
     return {
-      site: { id: row.id, ownerId: row.owner_id, visibility: row.visibility, visibilityGeneration: row.visibility_generation, expiresAt: row.expires_at_ms === null ? null : new Date(row.expires_at_ms) },
+      site: { id: row.id, ownerId: row.owner_id, visibility: row.visibility, visibilityGeneration: row.visibility_generation, analytics: row.analytics === 1, expiresAt: row.expires_at_ms === null ? null : new Date(row.expires_at_ms) },
       revisionId, manifest: manifest.files, release,
       async open(path) {
         if (released) throw new DomainError('REVISION_UNAVAILABLE', 'Revision lease has been released')
@@ -1028,7 +1061,6 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
         return { revisionId: lease.revisionId, body: streamZip(lease, signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal, finish) }
       } catch (error) { finish(); throw error }
     },
-    getOwnerSettings, setOwnerSettings,
     createSite,
     async listSites(principal, query = {}) {
       const requestedLimit = query.limit ?? 50
@@ -1044,7 +1076,7 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     async getSite(principal, siteId) { return view(siteRow(principal.ownerId, siteId, true)) },
     writeFiles: (principal, command) => changeFiles('write', principal, { ...command, files: command.files }),
     deleteFiles: (principal, command) => changeFiles('delete-files', principal, { ...command, paths: command.paths }),
-    setVisibility, setExpiration, setSubdomain, deleteSite, restoreRevision,
+    setVisibility, setExpiration, setAnalytics, setSubdomain, deleteSite, restoreRevision,
     async listRevisions(principal, { siteId }) {
       const row = siteRow(principal.ownerId, siteId)
       const revisions = sql.prepare(`SELECT * FROM site_revisions WHERE site_id=? AND cleanup_after_ms IS NULL

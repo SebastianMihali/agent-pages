@@ -15,6 +15,17 @@ export async function signIn(page: Page) {
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
 }
 
+/** The privacy policy browser tests share; statistics need one. Saving it again changes nothing. */
+export const testPrivacyPolicy = { kind: 'generated', controller: 'Agent Pages Test', address: 'Via di Prova 1\n00100 Roma',
+  email: 'privacy@agent-pages.localhost', taxId: null, dpo: null, notes: null } as const
+
+export async function configurePrivacyPolicy(page: Page) {
+  const session = await (await page.request.get('/web/session')).json() as { csrfToken: string }
+  const response = await page.request.post('/web/settings', { headers: { origin: appOrigin },
+    data: { csrfToken: session.csrfToken, privacyPolicy: testPrivacyPolicy } })
+  expect(response.status(), await response.text()).toBe(200)
+}
+
 export async function issueKey(page: Page, label: string) {
   await page.getByRole('button', { name: 'API keys' }).click()
   await expect(page.getByRole('heading', { name: 'API keys' })).toBeVisible()
@@ -71,4 +82,13 @@ export async function uploadFont(request: APIRequestContext, key: string, site: 
 
 export function bearer(key: string) {
   return { authorization: `Bearer ${key}` }
+}
+
+/** The installation permits 10 active keys; specs that issue one revoke it when done. */
+export async function revokeTestKey(page: Page, label: string) {
+  await page.getByRole('button', { name: 'API keys', exact: true }).click()
+  const row = page.getByText(label, { exact: true }).locator('..').locator('..')
+  await row.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await row.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(page.getByText(label, { exact: true })).toHaveCount(0)
 }

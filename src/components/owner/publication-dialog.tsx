@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ManifestEntry, SiteView } from '../../server/sites'
 import { Button } from '../ui/button'
+import { Dialog } from '../ui/dialog'
 import { Input } from '../ui/input'
 import { Spinner } from '../ui/spinner'
 import { ApiFailure, formatBytes, isUnauthorized, isVersionConflict, messageFrom, publicationBody, readSiteManifest, requestJson, uploadMultipart } from './api'
@@ -169,9 +170,12 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
 
   function cancelUpload() { if (!uploadedRef.current) controller.current?.abort() }
 
-  return <dialog aria-label={create ? 'New site' : 'Publish files'} className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-950/40"
-    ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal() }} onCancel={(event) => { if (busy) { event.preventDefault(); cancelUpload() } else onClose() }}>
-    <h2 className="text-lg font-semibold text-slate-950">{create ? 'New site' : 'Publish files'}</h2>
+  return <Dialog label={create ? 'New site' : 'Publish files'} title={create ? 'New site' : 'Publish files'} size="2xl" busy={busy} onClose={onClose} onCancelWhileBusy={cancelUpload}
+    actions={<>
+      {!ready && !loading && <Button variant="secondary" onClick={() => void reload()}>Reload site files</Button>}
+      <Button disabled={busy || !ready || blockers.length > 0 || (create && (!name.trim() || !!subdomain.problem))} onClick={() => void publish()}>{busy && <Spinner />}{uncertain ? 'Retry publication' : create ? 'Create site' : 'Publish files'}</Button>
+      <Button variant="secondary" disabled={busy && uploaded} onClick={() => busy ? cancelUpload() : onClose()}>{busy ? 'Cancel' : 'Close'}</Button>
+    </>}>
     {create ? <>
       <p className="mt-2 text-sm text-slate-600">Your new site is private. {settings.defaultExpiresInSeconds === null ? 'It never expires.' : `It expires after ${settings.defaultExpiresInSeconds / 86400} ${settings.defaultExpiresInSeconds === 86400 ? 'day' : 'days'}, using your expiration default.`}</p>
       <label className="mt-4 block text-sm font-medium text-slate-700">Site name<Input className="mt-1" value={name} maxLength={100} disabled={busy || uncertain} onChange={(event) => { setName(event.target.value); setOperationId(crypto.randomUUID()) }} /></label>
@@ -189,10 +193,5 @@ export function PublicationDialog({ site: initialSite, settings, initialPicked =
     {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}
     {authExpired && <a href="/" target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm text-blue-700 underline">Sign in in a new tab, then retry</a>}
     {uncertain && <p className="mt-2 text-xs text-slate-600">The result is uncertain. Retry this selection to recover the same publication.</p>}
-    <div className="mt-5 flex gap-2">
-      {!ready && !loading && <Button variant="secondary" onClick={() => void reload()}>Reload site files</Button>}
-      <Button disabled={busy || !ready || blockers.length > 0 || (create && (!name.trim() || !!subdomain.problem))} onClick={() => void publish()}>{busy && <Spinner />}{uncertain ? 'Retry publication' : create ? 'Create site' : 'Publish files'}</Button>
-      <Button variant="secondary" disabled={busy && uploaded} onClick={() => busy ? cancelUpload() : onClose()}>{busy ? 'Cancel' : 'Close'}</Button>
-    </div>
-  </dialog>
+  </Dialog>
 }

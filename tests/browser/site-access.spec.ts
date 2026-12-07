@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { bearer, createSite, issueKey, signIn, uploadFont } from './support'
+import { bearer, createSite, issueKey, revokeTestKey, signIn, uploadFont } from './support'
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#2563eb"/></svg>`
 
 test('private content opens for its owner with static assets and explicit visibility changes', async ({ browser, page }) => {
   console.log(`browser=${browser.browserType().name()} version=${browser.version()}`)
   await signIn(page)
-  const key = await issueKey(page, `Content ${browser.browserType().name()} ${Date.now()}`)
+  const keyLabel = `Content ${browser.browserType().name()} ${Date.now()}`
+  const key = await issueKey(page, keyLabel)
   const unsafeName = `<img src=x onerror=alert('site')> ${browser.browserType().name()}`
   const unsafePath = `assets/<script>alert('file')</script>.txt`
   const created = await createSite(page.request, key, unsafeName, [
@@ -75,7 +76,10 @@ test('private content opens for its owner with static assets and explicit visibi
     expect(await stale.json()).toMatchObject({ error: { code: 'VERSION_CONFLICT', retryable: false } })
 
     await page.getByRole('button', { name: 'Make public' }).click()
-    await page.getByRole('button', { name: 'Confirm public access' }).click()
+    const confirmPublic = page.getByRole('dialog', { name: 'Confirm public access' })
+    await expect(confirmPublic).toContainText(site.url)
+    await confirmPublic.getByRole('button', { name: 'Make site public' }).click()
+    await expect(confirmPublic).toHaveCount(0)
     await expect(page.getByText('Public', { exact: true })).toBeVisible()
     for (const path of ['/', '/guide/', '/assets/site.css', '/assets/site.js', '/assets/mark.svg', '/assets/test-font.woff']) {
       expect((await anonymous.request.get(`${site.url}${path}`)).status(), `public anonymous GET ${path}`).toBe(200)
@@ -117,6 +121,7 @@ test('private content opens for its owner with static assets and explicit visibi
     ])
     await expect(deepLink).toHaveURL(`${site.url}/guide/?deep=yes`)
     await expect(deepLink.getByRole('heading', { name: 'Nested guide' })).toBeVisible()
+    await revokeTestKey(page, keyLabel)
   } finally {
     await anonymous.close()
   }

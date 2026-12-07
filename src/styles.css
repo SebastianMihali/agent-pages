@@ -26,9 +26,12 @@ body {
     #f8fafc;
 }
 
-button,
-input {
-  font: inherit;
+/* Layered so text-size utilities on buttons and inputs still apply. */
+@layer base {
+  button,
+  input {
+    font: inherit;
+  }
 }
 
 .file-action {

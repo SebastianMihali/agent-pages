@@ -41,8 +41,14 @@ export function createHostHandler(config: AppConfig, handlers: {
   }
 }
 
+/** The content base origin; every site origin is one label under it. */
+export function contentOrigin(config: AppConfig) {
+  return `${config.secureCookies ? 'https' : 'http'}://${config.contentBaseDomain}${config.contentPort ? `:${config.contentPort}` : ''}`
+}
+
 /** The origin for a site host label: the site's subdomain when it has one, otherwise its identity. */
 export function siteOrigin(config: AppConfig, hostLabel: string) {
   if (!isSiteHostLabel(hostLabel)) throw new Error('Invalid site host label')
-  return `${config.secureCookies ? 'https' : 'http'}://${hostLabel}.${config.contentBaseDomain}${config.contentPort ? `:${config.contentPort}` : ''}`
+  const base = new URL(contentOrigin(config))
+  return `${base.protocol}//${hostLabel}.${base.host}`
 }

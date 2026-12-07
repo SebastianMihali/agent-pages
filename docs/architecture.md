@@ -11,6 +11,9 @@ The [glossary](../CONTEXT.md) defines the domain terms. The public integration c
 | Site lifecycle, atomic publication, quotas and receipts | `src/server/sites/` |
 | Identity, sessions, private-site grants and API keys | `src/server/auth/` |
 | Host validation and content delivery | `src/server/hosts.ts`, `src/server/content.ts`, `src/server/access.ts` |
+| Cookieless visit statistics for public sites | `src/server/analytics/` |
+| Owner settings: site defaults and the privacy policy | `src/server/settings/` |
+| Privacy page, publishing requirements and the privacy link check | `src/server/privacy/` |
 | REST and MCP adapters | `src/server/api.ts`, `src/server/mcp.ts`, `src/server/mcp-tools.ts` |
 | Dashboard transport | `src/server/web-auth.ts`, `src/server/web-sites.ts`, `src/server/web-file.ts` |
 | File rules shared by server and browser | `src/shared/site-file.ts` |
@@ -48,11 +51,23 @@ Separate site origins preserve ordinary static JavaScript at the cost of wildcar
 
 An owner may give a site a subdomain: one DNS label, which the existing wildcard certificate covers. While it is set, the subdomain is the site's canonical origin. On the generated hostname, `GET` and `HEAD` receive a `308` redirect to the same path on the subdomain before any access check; other methods, including the private-session handoff, return 404 there. The site module resolves every content host label, so delivery, the open flow and site metadata agree on one canonical origin.
 
-A subdomain is unique among live sites only. Renaming, deleting or expiring a site releases its subdomain immediately, without a redirect from the old name, and another site may claim it. Reserving every name ever used would stop the owner reusing an obvious name after deleting a site. The cost is that a site taking over a name inherits the browser storage and script-set cookies that visitors kept for that origin. Every site belongs to the same owner, and private-site grants are bound to the site identity, so a reused name never grants access to the new site. Labels that look like generated identities or internationalized names (`xn--`) are rejected.
+A subdomain is unique among live sites only. Changing a site's subdomain, deleting the site or letting it expire releases the name immediately, without a redirect from the old name, and another site may claim it. Reserving every name ever used would stop the owner reusing an obvious name after deleting a site. The cost is that a site taking over a name inherits the browser storage and script-set cookies that visitors kept for that origin. Every site belongs to the same owner, and private-site grants are bound to the site identity, so a reused name never grants access to the new site. Labels that look like generated identities or internationalized names (`xn--`) are rejected.
 
 A chosen name is guessable, unlike a generated identity. A document request to a private site redirects to the owner's open flow while an unknown name returns 404, so anyone can learn that a private site exists at a chosen subdomain, though not its content. Keeping responses indistinguishable would require serving subdomains only for public sites, which would change a site's URL with its visibility.
 
 Browser references: [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy) and [cookie scope and HttpOnly](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+
+### Why statistics are counted on the server
+
+Content delivery already sees every navigation, because site responses are `no-store` and never cached by the proxy. Counting there needs no script or storage on the visitor's device, works for sites that agents publish without modification and keeps hosted pages free of third parties. The cost is that the server sees only requests: it cannot measure time on page or scrolling, and its bot filtering relies on headers.
+
+The content handler calls the analytics module only for public sites, after it has resolved the response. Recording never throws into delivery: hits are buffered in memory with the day's visitor hash already computed, so no address is retained, and are written to SQLite in batches. The analytics module owns its tables and migration. Aggregates reference `sites` with `ON DELETE CASCADE`, so reclaiming a site removes its statistics.
+
+### Why the privacy policy is served by Agent Pages
+
+Statistics make every public site process personal data, so each one needs a privacy notice, and sites are written by agents that cannot be trusted to copy one correctly. Agent Pages therefore serves the owner's single policy at `/_agent/privacy` on every site's origin, where agents cannot write, and asks only for a link. One relative link works on every site, and the statistics section reflects each site's own switch. The policy text is generated from a few fields, so it changes with Agent Pages rather than being frozen into old revisions.
+
+The settings module owns the `owner_settings` table; the site module reads the defaults for new sites from it, and both the site and analytics modules require a configured policy before statistics count. The privacy module checks the link only in the root `index.html` of the active revision. Revisions are immutable, so the result is cached in memory by revision ID instead of being stored with it; a restart recomputes it on first use. The check never blocks a change: it returns `privacy_link_missing` as a warning, because a hard rule would stop an agent mid-task over a footer.
 
 ## Publication and recovery
 

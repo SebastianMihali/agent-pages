@@ -140,7 +140,15 @@ describe('authenticated REST site operations', () => {
     const removed = await (await send(`${base}/files/delete`, 'POST', { operationId: crypto.randomUUID(), expectedVersion: 2, paths: ['site.css'] })).json()
     expect(removed.deletedPaths).toEqual(['site.css'])
     const visible = await (await send(`${base}/visibility`, 'PUT', { operationId: crypto.randomUUID(), expectedVersion: 3, visibility: 'public' })).json()
-    expect(visible.site).toMatchObject({ visibility: 'public', version: 4 })
+    expect(visible.site).toMatchObject({ visibility: 'public', version: 4, analytics: false })
+    expect((await send(`${base}/analytics`, 'PUT', { operationId: crypto.randomUUID(), expectedVersion: 4, analytics: 'on' })).status).toBe(400)
+    // Statistics need the owner's privacy policy, which this installation lacks.
+    const refused = await send(`${base}/analytics`, 'PUT', { operationId: crypto.randomUUID(), expectedVersion: 4, analytics: true })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ error: { code: 'PRIVACY_POLICY_REQUIRED' } })
+    const unchanged = await (await send(`${base}/analytics`, 'PUT', { operationId: crypto.randomUUID(), expectedVersion: 4, analytics: false })).json()
+    expect(unchanged.site).toMatchObject({ analytics: false, version: 4 })
+    expect((await send(`${base}/analytics`)).status).toBe(405)
     const command = { operationId: crypto.randomUUID(), expectedVersion: 4 }
     const deleted = await (await send(base, 'DELETE', command)).json()
     expect(deleted.deleted).toBe(true)
