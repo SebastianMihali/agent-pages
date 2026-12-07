@@ -40,7 +40,7 @@ export function FileDeletionDialog({ site, path, onClose, onDeleted, onReload }:
     } finally { setBusy(false) }
   }
   return <Dialog label="Delete site file" title="Delete file?" busy={busy} onClose={onClose}
-    actions={<><Button variant="danger" disabled={busy || !ready} onClick={() => void remove()}>{busy && <Spinner />}Delete file</Button><Button autoFocus variant="secondary" disabled={busy} onClick={onClose}>Cancel deletion</Button></>}>
+    actions={<><Button variant="danger" disabled={busy || !ready} onClick={() => void remove()}>{busy && <Spinner />}Delete file</Button><Button data-autofocus variant="secondary" disabled={busy} onClick={onClose}>Cancel deletion</Button></>}>
     <p className="mt-2 break-all text-sm text-slate-600">Delete <strong>{path}</strong> from this site? This publishes a revision without the file.</p>
     {site.visibility === 'public' && <p className="mt-2 text-sm text-amber-800">This site is public. Changes are visible to visitors immediately.</p>}
     {error && <div className="mt-4"><ErrorMessage>{error}</ErrorMessage></div>}

@@ -26,7 +26,7 @@ export function useDraftGuard() {
   }
 
   const dialog = open ? <Dialog label="Leave unsaved changes" title="Leave your unsaved changes?" size="md" onClose={() => decide(false)}
-    actions={<><Button variant="danger" onClick={() => decide(true)}>Discard and leave</Button><Button autoFocus variant="secondary" onClick={() => decide(false)}>Keep editing</Button></>}>
+    actions={<><Button variant="danger" onClick={() => decide(true)}>Discard and leave</Button><Button data-autofocus variant="secondary" onClick={() => decide(false)}>Keep editing</Button></>}>
     <p className="mt-2 text-sm leading-6 text-slate-500">Your file drafts are kept in this tab. Leaving this site will discard them.</p>
   </Dialog> : null
 
