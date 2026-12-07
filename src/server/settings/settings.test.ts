@@ -90,8 +90,13 @@ describe('owner settings', () => {
     const measured = (await sites.createSite(owner, { operationId: crypto.randomUUID(), name: 'Measured', files })).site
     expect(measured.analytics).toBe(true)
     expect((await sites.createSite(owner, { operationId: crypto.randomUUID(), name: 'Opted out', analytics: false, files })).site.analytics).toBe(false)
+    const explicit = { operationId: crypto.randomUUID(), name: 'Explicit', analytics: true, files }
+    const stored = await sites.createSite(owner, explicit)
     // Clearing the policy leaves site switches alone; collection stops because it needs the policy.
     settings.update(owner, { privacyPolicy: null })
+    // A retried creation replays its receipt instead of failing on the removed policy.
+    expect(await sites.createSite(owner, explicit)).toEqual(stored)
+    await expect(sites.createSite(owner, { ...explicit, operationId: crypto.randomUUID() })).rejects.toMatchObject({ code: 'PRIVACY_POLICY_REQUIRED' })
     expect((await sites.getSite(owner, measured.id)).analytics).toBe(true)
     expect((await sites.createSite(owner, { operationId: crypto.randomUUID(), name: 'After clearing', files })).site.analytics).toBe(false)
     await sites.close(); sql.close()

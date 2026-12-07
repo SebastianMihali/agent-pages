@@ -92,7 +92,7 @@ The result is a site-mutation receipt. Restoring a previous revision reactivates
 
 ## Create a private site
 
-New sites are always private. The trimmed site name must contain 1–100 characters, and the root `index.html` is required. `expiresInSeconds` may be 60 through 2,592,000, or `null` for no expiration. Omit it to use the owner's default. `analytics` turns [statistics](#statistics) on or off for the site; it defaults to `false`.
+New sites are always private. The trimmed site name must contain 1–100 characters, and the root `index.html` is required. `expiresInSeconds` may be 60 through 2,592,000, or `null` for no expiration. Omit it to use the owner's default. `analytics` turns [statistics](#statistics) on or off for the site; omit it to use the owner's default from Settings, which starts off.
 
 ```sh
 curl --fail-with-body https://app.example.com/api/sites \
@@ -231,7 +231,7 @@ Delete a whole site with `DELETE /api/sites/:siteId` and this body:
 
 ## Statistics
 
-The server counts visits to **public** sites that have statistics turned on, without cookies, scripts or stored IP addresses; see [statistics](operations.md#statistics) for what is collected. Statistics are off for new sites unless `analytics` is set at creation; change them with `PUT /api/sites/:siteId/analytics`. Private sites are never measured. `GET /api/sites/:siteId/stats` reports one site, including an expired site until reclamation. `GET /api/stats` reports every active site of the owner and adds a per-site ranking. Both cover the last `days` UTC days, ending today:
+The server counts visits to **public** sites that have statistics turned on, without cookies, scripts or stored IP addresses; see [statistics](operations.md#statistics) for what is collected. New sites follow the owner's statistics default, which starts off, unless `analytics` is set at creation; change them with `PUT /api/sites/:siteId/analytics`. Private sites are never measured. `GET /api/sites/:siteId/stats` reports one site, including an expired site until reclamation. `GET /api/stats` reports every active site of the owner and adds a per-site ranking. Both cover the last `days` UTC days, ending today:
 
 ```json
 {

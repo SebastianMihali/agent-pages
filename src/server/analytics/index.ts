@@ -221,8 +221,8 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
     record(request, hit) {
       if (hit.site.visibility !== 'public' || !hit.site.analytics) return
       try {
-        if (!hasPolicy(hit.site.ownerId)) return
-        if (skipReason(request) !== null) return
+        // Header checks are cheap; the policy lookup reads SQLite.
+        if (skipReason(request) !== null || !hasPolicy(hit.site.ownerId)) return
         const day = utcDay(now())
         const agent = request.headers.get('user-agent')!.trim()
         const address = clientAddress(request.headers, settings.clientIpHeader)

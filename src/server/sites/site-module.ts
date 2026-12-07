@@ -499,7 +499,6 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
     const expires = requestedExpires === undefined ? 'default' : requestedExpires
     if (command.analytics !== undefined && typeof command.analytics !== 'boolean') throw new DomainError('INVALID_INPUT', 'Analytics must be true or false')
     const analytics = command.analytics ?? 'default'
-    if (command.analytics) requirePrivacyPolicy(principal.ownerId)
     const immediateEntries = textManifestEntries(command.files)
     if (immediateEntries) {
       const immediateFingerprint = stableFingerprint({ kind: 'create', name, expires, analytics, files: digestPairs(immediateEntries) })
@@ -514,6 +513,8 @@ export async function createSiteModule(config: AppConfig, database: AppDatabase,
       const fingerprint = stableFingerprint({ kind: 'create', name, expires, analytics, files: digestPairs(sorted) })
       const existing = receipt(principal.ownerId, command.operationId, fingerprint) as CreateResult | undefined
       if (existing) return existing
+      // After the replay lookups: a stored creation replays even if the policy was removed since.
+      if (command.analytics) requirePrivacyPolicy(principal.ownerId)
       const releaseReceipt = await admitReceipt()
       try {
       const total = sorted.reduce((sum, entry) => sum + entry.sizeBytes, 0)

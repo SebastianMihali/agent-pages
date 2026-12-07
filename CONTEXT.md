@@ -54,7 +54,7 @@ _Avoid_: Hit, request
 
 **Privacy policy**:
 The owner's single notice to visitors about personal data, served on every site at `/_agent/privacy`. Statistics require one.
-_Avoid_: Cookie policy, since sites set no cookies
+_Avoid_: Cookie policy, since public sites set no cookies
 
 **Publishing requirement**:
 Something the owner requires every public site to contain, currently a link to the privacy policy. A site missing one is still published, with a warning.
