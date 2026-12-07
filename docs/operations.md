@@ -26,6 +26,8 @@ Exactly two DNS records point at the reverse proxy:
 - the application host, `app.example.com`;
 - the wildcard content host, `*.sites.example.com`.
 
+The wildcard also covers subdomains that owners choose for their sites, such as `portfolio.sites.example.com`. Choosing or changing a site subdomain needs no DNS, certificate or proxy change.
+
 A wildcard certificate can only be issued through the ACME DNS-01 challenge, because a single HTTP request cannot prove control of every possible subdomain the way it proves control of one host. Traefik's own reference documentation states this plainly: "wildcard certificates can only be generated through a DNS-01 challenge" ([Traefik, ACME certificate resolver reference, "Wildcard Domains"](https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/), v3.7 docs, accessed 2026-09-06). HTTP-01 cannot issue one.
 
 DNS-01 means the proxy itself needs API credentials for your DNS provider, scoped to creating and deleting `TXT` records under `_acme-challenge.<zone>`. Store that credential like any other production secret: it can write DNS records, not just read them.

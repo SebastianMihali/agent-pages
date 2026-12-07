@@ -33,7 +33,7 @@ The trade-off is that maintainers write and review queries, result types and mig
 
 The operator provisions one stable owner through `ADMIN_USERNAME` and `ADMIN_PASSWORD_HASH`. Every site and API key belongs to that owner. Authorization remains explicit even though account registration and multiple-account administration are unsupported.
 
-The application hostname serves login, dashboard, REST and MCP. Each site has a server-generated hostname under a separate content base domain. Uploaded HTML and JavaScript run only on their own site origin. Application endpoints never serve uploaded content; content hosts never expose management endpoints.
+The application hostname serves login, dashboard, REST and MCP. Each site has a server-generated hostname under a separate content base domain and may also have an owner-chosen subdomain there. Uploaded HTML and JavaScript run only on their own site origin. Application endpoints never serve uploaded content; content hosts never expose management endpoints.
 
 Browser sessions use host-only, HttpOnly cookies with Secure enabled in production. Cookie-authenticated mutations validate the application Origin and CSRF proof. REST and MCP accept bearer API keys, independently of browser sessions. Keys grant the owner's management permissions and are not site-scoped. The server stores key hashes, shows the plaintext once and rejects revoked keys on subsequent requests.
 
@@ -46,6 +46,14 @@ Publishing files preserves visibility. Only an explicit visibility operation mak
 Path separation on one origin cannot isolate uploaded scripts from application sessions or other sites. A shared second origin protects the application but still lets hosted sites interact as same-origin documents. An opaque-origin sandbox changes storage, module and other browser behavior; shared site passwords would broaden access beyond the owner.
 
 Separate site origins preserve ordinary static JavaScript at the cost of wildcard DNS, TLS and proxy configuration. Each site starts at `/` and keeps a server-generated hostname that is never reassigned to another site. Sibling subdomains are still same-site for cookies, so host-only cookies, exact-origin checks and authorization remain necessary. Origin isolation cannot prevent the operator from reading storage or an authorized owner from exporting content.
+
+### Why a chosen subdomain can move between sites
+
+An owner may give a site a subdomain: one DNS label, which the existing wildcard certificate covers. While it is set, the subdomain is the site's canonical origin. On the generated hostname, `GET` and `HEAD` receive a `308` redirect to the same path on the subdomain before any access check; other methods, including the private-session handoff, return 404 there. The site module resolves every content host label, so delivery, the open flow and site metadata agree on one canonical origin.
+
+A subdomain is unique among live sites only. Changing a site's subdomain, deleting the site or letting it expire releases the name immediately, without a redirect from the old name, and another site may claim it. Reserving every name ever used would stop the owner reusing an obvious name after deleting a site. The cost is that a site taking over a name inherits the browser storage and script-set cookies that visitors kept for that origin. Every site belongs to the same owner, and private-site grants are bound to the site identity, so a reused name never grants access to the new site. Labels that look like generated identities or internationalized names (`xn--`) are rejected.
+
+A chosen name is guessable, unlike a generated identity. A document request to a private site redirects to the owner's open flow while an unknown name returns 404, so anyone can learn that a private site exists at a chosen subdomain, though not its content. Keeping responses indistinguishable would require serving subdomains only for public sites, which would change a site's URL with its visibility.
 
 Browser references: [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy) and [cookie scope and HttpOnly](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 

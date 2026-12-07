@@ -5,7 +5,7 @@ import type { PublicationLimits } from './publication-plan'
 
 export type { OwnerSettings, PrivacyPolicy }
 /** Owner settings with what the dashboard needs to explain them. */
-export type BrowserSettings = OwnerSettings & { countries: boolean; limits: PublicationLimits }
+export type BrowserSettings = OwnerSettings & { countries: boolean; limits: PublicationLimits; contentOrigin: string }
 /** A site as the detail view reads it, with the publishing requirements it misses. */
 export type SiteDetailView = SiteView & { warnings?: readonly PublishingWarning[] }
 

@@ -19,6 +19,7 @@ export type SiteView = Readonly<{
   visibility: Visibility
   version: number
   revisionId: string
+  subdomain: string | null
   url: string
   openUrl: string
   createdAt: string
@@ -93,6 +94,9 @@ export type DeleteResult = MutationReceipt & Readonly<{
   cleanupPending: boolean
 }>
 
+/** How a content host label maps to a site: serve it, send the visitor to its canonical origin, or nothing. */
+export type ContentHost = Readonly<{ siteId: string }> | Readonly<{ redirectOrigin: string }>
+
 export type OpenedFile = Readonly<{
   path: string
   revisionId: string
@@ -137,6 +141,7 @@ export interface SiteModule {
     maximumUploadBytes?: number
     expiresInSeconds?: number | null
     analytics?: boolean
+    subdomain?: string | null
   }>): Promise<CreateResult>
   listSites(principal: Principal, query?: Readonly<{ cursor?: string; limit?: number }>): Promise<Readonly<{
     sites: readonly SiteView[]
@@ -174,6 +179,12 @@ export interface SiteModule {
     expectedVersion: number
     expiresInSeconds: number | null
   }>): Promise<SiteMutationResult>
+  setSubdomain(principal: Principal, command: Readonly<{
+    operationId: string
+    siteId: string
+    expectedVersion: number
+    subdomain: string | null
+  }>): Promise<SiteMutationResult>
   deleteSite(principal: Principal, command: Readonly<{
     operationId: string
     siteId: string
@@ -198,6 +209,7 @@ export interface SiteModule {
     path: string
     revisionId?: string
   }>): Promise<OpenedFile>
+  resolveContentHost(label: string): Promise<ContentHost | null>
   acquireActiveRevision(siteId: string, now?: Date): Promise<RevisionLease>
   recover(): Promise<void>
   runCleanup(now?: Date): Promise<Readonly<{ removedRevisions: number; removedSites: number }>>

@@ -191,3 +191,39 @@ it('lets each site origin prompt for camera, microphone and geolocation while bl
     }
   } finally { await sites.close(); db.close(); await rm(directory, { recursive: true, force: true }) }
 })
+
+it('serves a site at its subdomain and forwards reads from its generated host', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'agp-content-subdomain-'))
+  const db = openDatabase(directory)
+  const config = parseConfig({ DATA_DIR: directory, APP_ORIGIN: 'https://app.example.com',
+    CONTENT_BASE_DOMAIN: 'sites.example.com', ADMIN_USERNAME: 'owner', ADMIN_PASSWORD_HASH: `scrypt$131072$8$1$${'a'.repeat(32)}$${'b'.repeat(64)}` })
+  const auth = createAuth(db, config)
+  const sites = await createSiteModule(config, db)
+  try {
+    const principal = { ownerId: auth.ownerId }
+    const { site } = await sites.createSite(principal, { operationId: randomUUID(), name: 'Named', subdomain: 'named',
+      files: [{ path: 'index.html', content: 'named bytes' }, { path: 'about.html', content: 'about' }] })
+    await sites.setVisibility(principal, { siteId: site.id, operationId: randomUUID(), expectedVersion: 1, visibility: 'public' })
+    const handle = createHostHandler(config, { app: () => new Response('app'),
+      content: createContentHandler(config, sites, createAccess(db, auth, sites)), ready: () => true })
+
+    const served = await handle(new Request('https://named.sites.example.com/about'))
+    expect(served.status).toBe(200)
+    expect(await served.text()).toBe('about')
+
+    const generated = `https://${site.id}.sites.example.com`
+    for (const method of ['GET', 'HEAD']) {
+      const forwarded = await handle(new Request(`${generated}/about?ref=1`, { method }))
+      expect(forwarded.status).toBe(308)
+      expect(forwarded.headers.get('location')).toBe('https://named.sites.example.com/about?ref=1')
+      expect(forwarded.headers.get('cache-control')).toBe('no-store')
+    }
+    const session = await handle(new Request(`${generated}/_agent/session`, { method: 'POST', headers: { origin: config.appOrigin } }))
+    expect(session.status).toBe(404)
+
+    await sites.setSubdomain(principal, { siteId: site.id, operationId: randomUUID(), expectedVersion: 2, subdomain: 'renamed' })
+    expect((await handle(new Request('https://named.sites.example.com/'))).status).toBe(404)
+    expect(await (await handle(new Request('https://renamed.sites.example.com/'))).text()).toBe('named bytes')
+    expect((await handle(new Request('https://unknown.sites.example.com/'))).status).toBe(404)
+  } finally { await sites.close(); db.close(); await rm(directory, { recursive: true, force: true }) }
+})

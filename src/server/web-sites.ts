@@ -11,7 +11,7 @@ import { localReturnPath } from './access'
 import { readBody, readJson } from './body'
 import { DomainError, errorResponse, requireOrigin } from './errors'
 import { exportResponse } from './site-export'
-import { siteOrigin } from './hosts'
+import { contentOrigin } from './hosts'
 import { siteInputSchemas } from './site-input'
 import { cookieNames, json, parseInput, readCookie, type Auth } from './web-auth'
 import { editorByteLimit, readWebFile } from './web-file'
@@ -38,6 +38,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
   const visibility = schemas.visibility.extend({ csrfToken: z.string().max(128) })
   const expiration = schemas.expiration.extend({ csrfToken: z.string().max(128) })
   const analyticsToggle = schemas.analytics.extend({ csrfToken: z.string().max(128) })
+  const subdomain = schemas.subdomain.extend({ csrfToken: z.string().max(128) })
   const restore = schemas.restore.extend({ csrfToken: z.string().max(128) })
   const fileRead = schemas.read.extend({ mode: z.enum(['download', 'preview']).optional() })
     .refine((input) => !input.revisionId || input.mode !== undefined)
@@ -45,7 +46,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
   const settingsChange = settingsUpdateSchema.extend({ csrfToken: z.string().max(128) })
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url)
-    const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|analytics|export|revisions|restore|stats))?)?$/.exec(url.pathname)
+    const web = /^\/web\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|analytics|subdomain|export|revisions|restore|stats))?)?$/.exec(url.pathname)
     const overview = url.pathname === '/web/overview'
     const stats = analytics && (url.pathname === '/web/stats' || web?.[2] === 'stats')
     const ownerSettings = url.pathname === '/web/settings'
@@ -70,7 +71,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
           return new Response(null, { status: 303, headers: { location: `${config.appOrigin}/?${query}`, 'cache-control': 'no-store' } })
         }
         auth.requireSession(sessionToken)
-        await sites.getSite(session!, opening[1])
+        const site = await sites.getSite(session!, opening[1])
         if (request.method === 'GET') return postForm(`${config.appOrigin}${url.pathname}`, {
           csrfToken: session!.csrfToken, returnPath: localReturnPath(url.searchParams.get('returnPath') ?? '/'),
         })
@@ -80,7 +81,8 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         if ([...body.keys()].length !== 2) return new Response(null, { status: 400 })
         auth.verifySessionCsrf(sessionToken, fields.csrfToken)
         const ticket = await access.issue(session!, opening[1], fields.returnPath)
-        return postForm(`${siteOrigin(config, opening[1])}/_agent/session`, { ticket })
+        // The grant is set on the canonical origin; a generated host with a subdomain only forwards reads.
+        return postForm(`${site.url}/_agent/session`, { ticket })
       }
       if (web?.[2] === 'export') {
         requireOrigin(request, config.appOrigin, false)
@@ -161,7 +163,8 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         if (url.search) throw new DomainError('INVALID_INPUT', 'Settings accept no query parameters')
         if (request.method === 'GET') {
           const { maxFileBytes, maxBatchFiles, maxMultipartBodyBytes, maxFilesPerSite, maxSiteBytes } = config.limits
-          return json({ ...owner.settings.get(session.ownerId), countries: analytics?.countries ?? false,
+          // The dashboard previews subdomain addresses from the content origin.
+          return json({ ...owner.settings.get(session.ownerId), countries: analytics?.countries ?? false, contentOrigin: contentOrigin(config),
             limits: { maxFileBytes, maxBatchFiles, maxMultipartBodyBytes, maxFilesPerSite, maxSiteBytes } })
         }
         if (request.method === 'POST') {
@@ -188,7 +191,7 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         return json(await checked(sites.editFile(session, { siteId, operationId: input.operationId, expectedVersion: input.expectedVersion,
           path: input.path, content: input.content })))
       }
-      if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration' && action !== 'analytics') {
+      if (request.method === 'GET' && action !== 'visibility' && action !== 'expiration' && action !== 'analytics' && action !== 'subdomain') {
         const query: Record<string, unknown> = Object.fromEntries(url.searchParams)
         if (query.limit !== undefined) query.limit = Number(query.limit)
         if (!siteId) return json(await sites.listSites(session, parseInput(schemas.list, query)))
@@ -220,6 +223,12 @@ export function createSitesWebHandler(config: AppConfig, auth: Auth, sites: Site
         auth.verifySessionCsrf(sessionToken, input.csrfToken)
         return json(await sites.setAnalytics(session, { operationId: input.operationId,
           expectedVersion: input.expectedVersion, analytics: input.analytics, siteId }))
+      }
+      if (request.method === 'POST' && action === 'subdomain') {
+        const input = parseInput(subdomain, await readJson(request, 4096))
+        auth.verifySessionCsrf(sessionToken, input.csrfToken)
+        return json(await sites.setSubdomain(session, { operationId: input.operationId,
+          expectedVersion: input.expectedVersion, subdomain: input.subdomain, siteId }))
       }
       return new Response(null, { status: 405 })
     } catch (error) { return errorResponse(error) }

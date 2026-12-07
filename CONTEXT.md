@@ -8,6 +8,10 @@ Agent Pages lets owners and their coding agents publish and maintain static webs
 A named collection of static files with a stable identity and a visitor URL. Updating its content preserves that identity.
 _Avoid_: Page when referring to the entire site, project, app
 
+**Site subdomain**:
+An optional label chosen by the owner that forms the site's origin under the content base domain, such as `portfolio.sites.example.com`. While set, it is the site's canonical URL; only one live site holds a given subdomain, and changing it, deleting the site or letting it expire releases the name.
+_Avoid_: Custom domain, which would be a hostname outside the content base domain; slug
+
 **Site file**:
 A document or asset addressed by a path inside one site. A site can contain multiple pages and shared assets.
 _Avoid_: Page when referring to an arbitrary asset

@@ -55,7 +55,7 @@ export function registerSiteTools(server: McpServer, principal: Principal, sites
     inputSchema: z.strictObject({}), annotations: readAnnotations,
   }, () => result(async () => privacy.requirements(principal.ownerId), 'Publishing requirements read.'))
   server.registerTool('create_site', {
-    description: 'Create a private static site. The operationId UUID makes retries safe within the returned operation receipt lifetime.',
+    description: 'Create a private static site. Optionally choose a subdomain (one lowercase DNS label) to serve it at <subdomain>.<content domain> instead of a generated host. The operationId UUID makes retries safe within the returned operation receipt lifetime.',
     inputSchema: schemas.create, annotations: { ...writeAnnotations, destructiveHint: false },
   }, (input) => result(() => checked(sites.createSite(principal, input)), 'Private site created.'))
   server.registerTool('list_sites', {
@@ -110,6 +110,10 @@ export function registerSiteTools(server: McpServer, principal: Principal, sites
     description: 'Set an owned site expiration relative to this call, or remove expiration with null. Expired sites cannot be revived.',
     inputSchema: schemas.expiration.extend({ siteId }), annotations: writeAnnotations,
   }, (input) => result(() => sites.setExpiration(principal, input), 'Site expiration changed.'))
+  server.registerTool('set_site_subdomain', {
+    description: 'Serve a site at <subdomain>.<content domain>, change that subdomain, or remove it with null to return to the generated host. Old links to a previous subdomain stop working. Fails with SUBDOMAIN_TAKEN when another live site uses the name. Requires current expectedVersion and an operationId UUID.',
+    inputSchema: schemas.subdomain.extend({ siteId }), annotations: writeAnnotations,
+  }, (input) => result(() => sites.setSubdomain(principal, input), 'Site subdomain changed.'))
   if (analytics) server.registerTool('get_site_stats', {
     description: 'Read cookieless visit statistics for public sites with statistics turned on: daily page views, unique visitors per day, 404s and top pages, referrers, countries, browsers, operating systems, devices and languages. Pass siteId for one site, or omit it for every active site. days defaults to 30 (1–365).',
     inputSchema: schemas.stats, annotations: readAnnotations,

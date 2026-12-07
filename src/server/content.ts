@@ -40,11 +40,20 @@ function formFields(bytes: Uint8Array) {
 
 export function createContentHandler(config: AppConfig, sites: SiteModule, access: Access, analytics?: Analytics, privacy?: Privacy) {
   const names = cookieNames(config)
-  return async (request: Request, siteId: string): Promise<Response> => {
+  return async (request: Request, hostLabel: string): Promise<Response> => {
     const url = new URL(request.url)
     let lease: RevisionLease | undefined
     let transferred = false
+    let siteId = hostLabel
     try {
+      const host = await sites.resolveContentHost(hostLabel)
+      if (!host) return missing(request.method === 'HEAD')
+      // A site with a subdomain is served only there; its generated host forwards reads before any access check.
+      if ('redirectOrigin' in host) {
+        if (request.method !== 'GET' && request.method !== 'HEAD') return missing()
+        return new Response(null, { status: 308, headers: { ...securityHeaders, location: `${host.redirectOrigin}${url.pathname}${url.search}` } })
+      }
+      siteId = host.siteId
       if (url.pathname === '/_agent/session') {
         if (request.method !== 'POST') return missing()
         requireOrigin(request, config.appOrigin)
