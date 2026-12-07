@@ -10,6 +10,7 @@ import { parseConfig } from './config'
 import { openDatabase } from './db'
 import { createSiteModule, type SiteModuleOptions, type SiteView } from './sites'
 import { createSitesWebHandler } from './web-sites'
+import { createAnalytics } from './analytics'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
@@ -27,7 +28,8 @@ async function fixture(overrides: Record<string, string> = {}, options: SiteModu
   const login = await auth.login({ username: 'owner', password: 'test-only-password-123', challengeToken: challenge.token,
     csrfToken: challenge.csrfToken, ip: 'installation' })
   const cookie = `__Host-agp-session=${login.token}`
-  const handle = createSitesWebHandler(config, auth, sites, access)
+  const analytics = await createAnalytics(config, db, sites)
+  const handle = createSitesWebHandler(config, auth, sites, access, analytics)
   const send = async (path: string, method = 'GET', body?: unknown) => {
     const response = await handle(new Request(`${config.appOrigin}${path}`, { method, headers: {
       cookie, ...(method === 'GET' ? {} : { origin: config.appOrigin }), ...(body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -39,6 +41,23 @@ async function fixture(overrides: Record<string, string> = {}, options: SiteModu
 }
 
 describe('owner site web operations', () => {
+  it('reads statistics with an owner session from the same origin only', async () => {
+    const { auth, send, sites, handle, config, cookie } = await fixture({ ANALYTICS_ENABLED: 'true' })
+    const { site } = await sites.createSite({ ownerId: auth.ownerId }, { operationId: crypto.randomUUID(), name: 'Web stats',
+      files: [{ path: 'index.html', content: 'measured' }] })
+    const overview = await send('/web/stats?days=7')
+    expect(overview.status).toBe(200)
+    expect(await overview.json()).toMatchObject({ enabled: true, site: null, days: 7, totals: { pageviews: 0 } })
+    expect(await (await send(`/web/sites/${site.id}/stats`)).json()).toMatchObject({ site: { id: site.id, name: 'Web stats' }, days: 30 })
+    expect((await send('/web/stats?days=400')).status).toBe(400)
+    expect((await send('/web/stats?siteId=x')).status).toBe(400)
+    expect((await send('/web/stats?days=7&days=8')).status).toBe(400)
+    expect((await send('/web/stats', 'POST')).status).toBe(405)
+    for (const headers of [{}, { cookie, 'sec-fetch-site': 'same-site' }] as Record<string, string>[]) {
+      expect((await handle(new Request(`${config.appOrigin}/web/stats`, { headers })))!.status).toBe(401)
+    }
+  })
+
   it('lists and restores retained revisions with session auth, origin and CSRF checks', async () => {
     const { auth, csrfToken, db, send, sites, handle, config, cookie } = await fixture()
     const owner = { ownerId: auth.ownerId }

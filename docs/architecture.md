@@ -11,6 +11,7 @@ The [glossary](../CONTEXT.md) defines the domain terms. The public integration c
 | Site lifecycle, atomic publication, quotas and receipts | `src/server/sites/` |
 | Identity, sessions, private-site grants and API keys | `src/server/auth/` |
 | Host validation and content delivery | `src/server/hosts.ts`, `src/server/content.ts`, `src/server/access.ts` |
+| Cookieless visit statistics for public sites | `src/server/analytics/` |
 | REST and MCP adapters | `src/server/api.ts`, `src/server/mcp.ts`, `src/server/mcp-tools.ts` |
 | Dashboard transport | `src/server/web-auth.ts`, `src/server/web-sites.ts`, `src/server/web-file.ts` |
 | File rules shared by server and browser | `src/shared/site-file.ts` |
@@ -45,6 +46,12 @@ Path separation on one origin cannot isolate uploaded scripts from application s
 Separate site origins preserve ordinary static JavaScript at the cost of wildcard DNS, TLS and proxy configuration. Each site starts at `/` and keeps a server-generated hostname that is never reassigned to another site. Sibling subdomains are still same-site for cookies, so host-only cookies, exact-origin checks and authorization remain necessary. Origin isolation cannot prevent the operator from reading storage or an authorized owner from exporting content.
 
 Browser references: [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy) and [cookie scope and HttpOnly](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+
+### Why statistics are counted on the server
+
+Content delivery already sees every navigation, because site responses are `no-store` and never cached by the proxy. Counting there needs no script or storage on the visitor's device, works for sites that agents publish without modification and keeps hosted pages free of third parties. The cost is that the server sees only requests: it cannot measure time on page or scrolling, and its bot filtering relies on headers.
+
+The content handler calls the analytics module only for public sites, after it has resolved the response. Recording never throws into delivery: hits are buffered in memory with the day's visitor hash already computed, so no address is retained, and are written to SQLite in batches. The analytics module owns its tables and migration. Aggregates reference `sites` with `ON DELETE CASCADE`, so reclaiming a site removes its statistics.
 
 ## Publication and recovery
 

@@ -26,6 +26,7 @@ export function siteInputSchemas(config: AppConfig) {
     visibility: z.strictObject({ operationId, expectedVersion, visibility: z.enum(['private', 'public']) }),
     expiration: z.strictObject({ operationId, expectedVersion, expiresInSeconds }),
     delete: z.strictObject({ operationId, expectedVersion }),
+    stats: z.strictObject({ siteId: siteId.optional(), days: z.number().int().min(1).max(365).optional() }),
   }
 }
 

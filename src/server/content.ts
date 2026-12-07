@@ -1,6 +1,7 @@
 import type { AppConfig } from './config'
 import type { SiteModule, RevisionLease } from './sites'
 import type { Access } from './access'
+import type { Analytics } from './analytics'
 import { localReturnPath } from './access'
 import { readBody } from './body'
 import { DomainError, logFailure, requireOrigin } from './errors'
@@ -36,7 +37,7 @@ function formFields(bytes: Uint8Array) {
   catch { throw new DomainError('INVALID_INPUT', 'Form body must be UTF-8') }
 }
 
-export function createContentHandler(config: AppConfig, sites: SiteModule, access: Access) {
+export function createContentHandler(config: AppConfig, sites: SiteModule, access: Access, analytics?: Analytics) {
   const names = cookieNames(config)
   return async (request: Request, siteId: string): Promise<Response> => {
     const url = new URL(request.url)
@@ -66,6 +67,10 @@ export function createContentHandler(config: AppConfig, sites: SiteModule, acces
         return missing(request.method === 'HEAD')
       }
       const path = contentPath(url.pathname)
+      // Only public sites are measured: a private site's visitors are its owner.
+      const count = lease.site.visibility === 'public' && analytics
+        ? (notFound: boolean) => analytics.record(request, { siteId, path: `/${path}`, notFound })
+        : () => {}
       const files = new Map(lease.manifest.map((entry) => [entry.path, entry]))
       let target = path === '' ? 'index.html' : path.endsWith('/') ? `${path}index.html` : path
       let status = 200
@@ -77,10 +82,12 @@ export function createContentHandler(config: AppConfig, sites: SiteModule, acces
       }
       if (!files.has(target)) { target = '404.html'; status = 404 }
       const entry = files.get(target)
-      if (!entry) return missing(request.method === 'HEAD')
+      if (!entry) { count(true); return missing(request.method === 'HEAD') }
       // Opening rechecks the current lifecycle/generation before acquiring the descriptor.
       const file = await lease.open(target)
       transferred = true
+      if (status === 404) count(true)
+      else if (/^text\/html\b/i.test(entry.contentType)) count(false)
       if (request.method === 'HEAD') await file.body.cancel()
       return new Response(request.method === 'HEAD' ? null : file.body, { status, headers: {
         ...securityHeaders, 'content-type': entry.contentType, 'content-length': String(entry.sizeBytes),

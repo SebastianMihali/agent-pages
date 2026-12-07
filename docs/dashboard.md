@@ -10,6 +10,10 @@ Saving publishes immediately at the existing URL and preserves visibility. Draft
 
 Revision history in the site detail lets the owner inspect retained files and confirm a restore. The default retains five previous revisions in addition to the active one, subject to storage capacity. Restoration preserves the site's URL, visibility and expiration while advancing its version. The overview shows retained history separately from active content. See [revision history and restoration](api.md#revision-history-and-restoration) for the API and [recovery and capacity](operations.md#recovery-and-capacity) for storage policy.
 
+## Statistics
+
+Site detail has a **Statistics** section for the last 7, 30 or 90 days: page views, daily visitors and 404s, a daily chart with a table view, and the top pages, referrers, countries, browsers, operating systems, devices and languages. The Overview shows the same totals for every active site, ranks sites by page views and lists the top referrers and countries. Only public sites are measured, and only when the operator has enabled [statistics](operations.md#statistics).
+
 ## Export and delete a site
 
 In site detail, choose **Export ZIP** to download the active revision, including nested pages and binary assets. The same download is available through `GET /api/sites/:siteId/export` with your bearer API key; browser sessions use the dedicated dashboard route. Export requires owner authentication even for public sites.

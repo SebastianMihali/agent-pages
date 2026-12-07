@@ -32,6 +32,8 @@ The API is currently unversioned under `/api`. Clients should use the documented
 | `PUT` | `/api/sites/:siteId/visibility` | Visibility body | Site-mutation receipt |
 | `PUT` | `/api/sites/:siteId/expiration` | Expiration body | Site-mutation receipt |
 | `GET` | `/api/sites/:siteId/export` | None | ZIP of the current revision |
+| `GET` | `/api/sites/:siteId/stats?days=` | `days` 1–365, default 30 | Site statistics |
+| `GET` | `/api/stats?days=` | `days` 1–365, default 30 | Statistics for every active site |
 | `DELETE` | `/api/sites/:siteId` | Delete body | Delete receipt |
 
 Mutation routes reject query parameters. Duplicate query keys and caller-supplied identity fields are rejected. Cursors are opaque and scoped to the owner and resource; send them back unchanged. When paging files, keep using the response's `revisionId` so every page comes from one immutable revision.
@@ -218,6 +220,33 @@ Delete a whole site with `DELETE /api/sites/:siteId` and this body:
 ```json
 {"operationId":"77777777-7777-4777-8777-777777777777","expectedVersion":5}
 ```
+
+## Statistics
+
+When the operator enables collection, the server counts visits to **public** sites without cookies, scripts or stored IP addresses; see [statistics](operations.md#statistics) for what is collected. Private sites are not measured. `GET /api/sites/:siteId/stats` reports one site, including an expired site until reclamation. `GET /api/stats` reports every active site of the owner and adds a per-site ranking. Both cover the last `days` UTC days, ending today:
+
+```json
+{
+  "enabled": true,
+  "site": { "id": "0123456789abcdef0123456789abcdef", "name": "Product preview" },
+  "days": 7,
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "totals": { "pageviews": 42, "visitors": 17, "notFound": 3 },
+  "daily": [{ "date": "2026-12-01", "pageviews": 5, "visitors": 2, "notFound": 0 }],
+  "top": {
+    "page": [{ "value": "/pricing/", "pageviews": 12, "visitors": 9 }],
+    "referrer": [{ "value": "news.example.org", "pageviews": 4, "visitors": 4 }],
+    "country": [{ "value": "IT", "pageviews": 20, "visitors": 8 }],
+    "browser": [], "os": [], "device": [], "language": []
+  },
+  "sites": []
+}
+```
+
+`daily` has one entry per day in the range, including days without visits; it is shortened here. A page view is a successful top-level navigation to an HTML file; `notFound` counts navigations that returned 404. A visitor is counted at most once per site and UTC day, so `totals.visitors` is the sum of daily visitors, not the number of distinct people over the range, and the installation total adds up visitors per site. `top` lists at most 10 values per dimension, ordered by visitors: `page` is the requested path without its query string, `referrer` the referring host without `www.`, `country` an ISO 3166-1 alpha-2 code, `browser` and `os` family names without versions, `device` one of `desktop`, `mobile`, `tablet` or `tv`, and `language` the visitor's preferred primary language subtag. Values beyond 100 per site, day and dimension are grouped as `(other)`. For `/api/stats`, `site` is `null` and `sites` lists up to 50 sites with visits, busiest first, as `{ "siteId", "name", "pageviews", "visitors" }`.
+
+`enabled: false` means the installation is not collecting; statistics stored earlier remain readable. The same reports are available as MCP `get_site_stats`, with an optional `siteId`.
 
 ## Concurrency and idempotency
 

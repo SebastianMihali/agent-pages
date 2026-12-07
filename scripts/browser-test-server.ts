@@ -34,6 +34,7 @@ const runtime = spawn(process.execPath, ['.output/server/index.mjs'], {
     MIN_FREE_DISK_MB: '1',
     // Both engine projects exercise many mutations in one isolated installation.
     MAX_MUTATIONS_PER_MINUTE: '1000',
+    ANALYTICS_ENABLED: 'true',
   },
   stdio: 'inherit',
 })

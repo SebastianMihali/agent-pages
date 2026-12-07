@@ -67,6 +67,28 @@ PORT=3000
 
 Changing the configured username or password hash requires a restart. Startup preserves the stable owner and API keys while revoking browser sessions, private-site tickets, and grants.
 
+## Statistics
+
+Agent Pages can count visits to public sites itself, without cookies, tracking scripts or third parties. Collection is off by default. Set `ANALYTICS_ENABLED=true` to start, and read the rest of this section first: the operator is responsible for the privacy notice.
+
+What is counted:
+
+- A **page view** is a GET top-level navigation to an HTML file of a public site that returns 200. Assets, redirects, HEAD requests and navigations that return 404 are not page views; the 404s are counted separately.
+- Requests are ignored when their User-Agent is empty or identifies a crawler, link previewer or monitor (`isbot`), when Fetch Metadata shows they are not a document navigation, when they are prefetches or prerenders, and when the browser sends `DNT: 1` or `Sec-GPC: 1`. Visits to private sites are never counted.
+- A **visitor** is recognized within one site and one UTC day by an HMAC-SHA-256 of the site ID, IP address and User-Agent, keyed by a random salt. The salt and the day's visitor hashes are stored in SQLite so a restart does not double-count, and both are deleted when the UTC day changes. Visitors cannot be linked across days or sites.
+- Kept per site and day: page views, visitors and 404s, plus page path (without query string), referrer host, country, browser and OS family, device class and primary language. IP addresses, full User-Agent strings, query strings and referrer paths are never stored. Each site, day and dimension keeps at most 100 distinct values.
+- Daily aggregates are deleted after 25 months, and with their site when it is reclaimed.
+
+The visitor's address comes from `CLIENT_IP_HEADER`, default `x-forwarded-for`. For `X-Forwarded-For` the application uses the **last** entry, the one appended by the trusted reverse proxy; earlier entries are client-controlled. If a CDN sits in front of the proxy, set the header that carries the real client address after the proxy has validated it, for example `cf-connecting-ip` behind Cloudflare. Without a valid address, visitors are distinguished by User-Agent only and the country is unknown. Never expose port 3000 directly, or a client could choose its own address.
+
+The country comes from the free [DB-IP](https://db-ip.com) Lite country database (CC BY 4.0), which the image downloads during every build and reads from `GEOIP_DATABASE_PATH`. Rebuild the image to refresh it; DB-IP publishes a new edition monthly. Outside Docker, run `pnpm geoip:download` and set `GEOIP_DATABASE_PATH=./.data/geoip/dbip-country-lite.mmdb`. Without the file, countries are unknown and everything else still works. The dashboard credits DB-IP as the license requires.
+
+The design follows the [CNIL conditions for consent-exempt audience measurement](https://www.cnil.fr/fr/cookies-et-autres-traceurs/regles/cookies-solutions-pour-les-outils-de-mesure-daudience), so it is intended to need no cookie banner: one site's audience only, no cookies or device storage, an identifier limited to one site and one day, no cross-site tracking, aggregated results, minimized headers, no campaign parameters and an opt-out. Small counts are not rounded, because only the owner sees them. Other authorities, including the Italian Garante, have not published equivalent guidance for identifiers that are not cookies. While the daily salt exists the hashes are personal data under the GDPR, so publish a privacy notice on each public site, for example:
+
+> **Visit statistics.** To count visits to this site, its host processes your IP address and browser identification in memory, together with a random key that changes daily, to recognize repeat visits on the same day. Your IP address is not stored, no cookies are set and you are not tracked across days or other sites. Only aggregated daily counts are kept: pages, referring site, country, browser, operating system, device type and language. They are kept for up to 25 months. The legal basis is our legitimate interest in understanding how this site is used (Art. 6(1)(f) GDPR). You can object by enabling Do Not Track or Global Privacy Control in your browser; such visits are not counted. Contact: <controller and contact details>.
+
+This is not legal advice. Guidance differs between authorities and changes; check the requirements that apply to your sites.
+
 ## Container build and launch
 
 Build from a clean checkout for the target architecture:
@@ -109,7 +131,7 @@ When the proxy runs in a container network, connect it to port 3000 without publ
 
 ## Reverse proxy
 
-Route both the exact application host and `*.CONTENT_BASE_DOMAIN` to the same container. Preserve the original external `Host`, replace rather than append trusted forwarded host/protocol fields, and prevent direct public access to port 3000. Reject unknown hosts at the proxy as well as in the application.
+Route both the exact application host and `*.CONTENT_BASE_DOMAIN` to the same container. Preserve the original external `Host`, replace rather than append trusted forwarded host/protocol fields, and prevent direct public access to port 3000. When [statistics](#statistics) are enabled, the proxy must add the client address to `X-Forwarded-For` (or the header set in `CLIENT_IP_HEADER`). Reject unknown hosts at the proxy as well as in the application.
 
 Terminate TLS at the proxy and force HTTPS. Disable proxy response caching for application and site responses, and pass the application's security headers through unchanged; replacing `Permissions-Policy` can block camera, microphone or geolocation on sites or expose them on the application. Do not rewrite site paths: uploaded content starts at `/` on its isolated hostname. Preserve request methods and bodies, including JSON bodies on `DELETE`, streamed multipart uploads, and POST requests to the reserved `/_agent/session` handoff. Set the proxy body limit above `MAX_MULTIPART_BODY_MB` so the configured payload plus multipart framing and headers can pass. Allow at least 120 seconds for `/web` multipart requests; `/api` keeps the application's 30-second body deadline.
 

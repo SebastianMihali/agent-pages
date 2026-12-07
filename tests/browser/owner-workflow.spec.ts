@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
-import { appOrigin, bearer, createSite, issueKey, signIn } from './support'
+import { appOrigin, bearer, createSite, issueKey, revokeTestKey, signIn } from './support'
 
 test('the owner downloads a complete ZIP from site detail on a narrow interface', async ({ browser, page }) => {
   await signIn(page)
@@ -203,14 +203,6 @@ test('deletion retries the same command when the successful response is lost', a
   await revokeTestKey(page, keyLabel)
 })
 
-
-async function revokeTestKey(page: Page, label: string) {
-  await page.getByRole('button', { name: 'API keys', exact: true }).click()
-  const row = page.getByText(label, { exact: true }).locator('..').locator('..')
-  await row.getByRole('button', { name: 'Revoke', exact: true }).click()
-  await row.getByRole('button', { name: 'Confirm', exact: true }).click()
-  await expect(page.getByText(label, { exact: true })).toHaveCount(0)
-}
 
 test('an older list response cannot restore a deleted site', async ({ page }) => {
   await signIn(page)

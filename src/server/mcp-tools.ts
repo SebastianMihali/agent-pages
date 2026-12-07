@@ -4,6 +4,7 @@ import type { AppConfig } from './config'
 import { DomainError, isDomainError, logFailure, type Principal } from './errors'
 import { siteInputSchemas } from './site-input'
 import type { SiteModule } from './sites'
+import type { Analytics } from './analytics'
 
 async function result(operation: () => Promise<Record<string, unknown>>, summary: string): Promise<CallToolResult> {
   try {
@@ -39,7 +40,7 @@ async function boundedText(body: ReadableStream<Uint8Array>, maximumBytes: numbe
   } finally { await reader.cancel(); reader.releaseLock() }
 }
 
-export function registerSiteTools(server: McpServer, principal: Principal, sites: SiteModule, config: AppConfig) {
+export function registerSiteTools(server: McpServer, principal: Principal, sites: SiteModule, config: AppConfig, analytics?: Analytics) {
   const schemas = siteInputSchemas(config)
   const siteId = schemas.get.shape.siteId
   server.registerTool('create_site', {
@@ -94,6 +95,10 @@ export function registerSiteTools(server: McpServer, principal: Principal, sites
     description: 'Set an owned site expiration relative to this call, or remove expiration with null. Expired sites cannot be revived.',
     inputSchema: schemas.expiration.extend({ siteId }), annotations: writeAnnotations,
   }, (input) => result(() => sites.setExpiration(principal, input), 'Site expiration changed.'))
+  if (analytics) server.registerTool('get_site_stats', {
+    description: 'Read cookieless visit statistics for public sites: daily page views, unique visitors per day, 404s and top pages, referrers, countries, browsers, operating systems, devices and languages. Pass siteId for one site, or omit it for every active site. days defaults to 30 (1–365).',
+    inputSchema: schemas.stats, annotations: readAnnotations,
+  }, (input) => result(() => analytics.getStats(principal, input), 'Site statistics read.'))
   server.registerTool('delete_site', {
     description: 'Delete an owned site and deny new reads; disk cleanup may remain pending. Requires expectedVersion and an operationId UUID.',
     inputSchema: schemas.delete.extend({ siteId }), annotations: writeAnnotations,

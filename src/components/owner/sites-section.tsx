@@ -30,6 +30,7 @@ import { PublicationDialog, PublicationPicker } from './publication-dialog'
 import type { PickedFile } from './publication-dialog'
 import { FileDeletionDialog } from './file-deletion-dialog'
 import { RevisionHistory } from './revision-history'
+import { StatsPanel } from './stats-view'
 
 export function SitesSection({ csrfToken, selectedSiteId, returnPath, onSelectSite, onUnauthorized, onDirtyChange, editorOpen, initialFile, onOpenEditor, onManageKeys }: {
   editorOpen: boolean
@@ -515,6 +516,9 @@ function SiteDetail({ siteId, settings, csrfToken, returnPath, onChanged, onDele
         </section><p className="mt-2 text-xs text-slate-500">index.html is required and cannot be deleted.</p></PublicationPicker>}
         {publicationDialogs}
 
+      </div>
+      <div className="border-t border-slate-100 p-5 sm:p-6">
+        <StatsPanel siteId={site.id} visibility={site.visibility} onUnauthorized={onUnauthorized} />
       </div>
       {!expired && <RevisionHistory site={site} dirty={editorDirty} onRestored={async () => { await Promise.all([loadDetail(), onChanged()]) }} onUnauthorized={onUnauthorized} />}
       {deleteCommand && <Dialog label="Confirm site deletion" title={<>Delete “{site.name}” permanently?</>} busy={deleting}

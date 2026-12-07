@@ -5,6 +5,7 @@ import { DomainError, errorResponse, requireOrigin, type Principal } from './err
 import { readMultipart } from './multipart'
 import { parseSiteInput, siteInputSchemas } from './site-input'
 import type { SiteModule } from './sites'
+import type { Analytics } from './analytics'
 import { exportResponse } from './site-export'
 
 const responseHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
@@ -14,12 +15,12 @@ function queryInput(url: URL): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   for (const [key, value] of url.searchParams) {
     if (Object.hasOwn(result, key)) throw new DomainError('INVALID_INPUT', 'Duplicate query parameters are not permitted')
-    Object.defineProperty(result, key, { value: key === 'limit' && /^\d+$/.test(value) ? Number(value) : value, enumerable: true })
+    Object.defineProperty(result, key, { value: (key === 'limit' || key === 'days') && /^\d+$/.test(value) ? Number(value) : value, enumerable: true })
   }
   return result
 }
 
-export function createApiHandler(config: AppConfig, auth: ReturnType<typeof createAuth>, sites: SiteModule) {
+export function createApiHandler(config: AppConfig, auth: ReturnType<typeof createAuth>, sites: SiteModule, analytics?: Analytics) {
   const schemas = siteInputSchemas(config)
   // Production dispatch authenticates before admission; direct users authenticate here.
   return async (request: Request, authenticatedPrincipal?: Principal): Promise<Response | null> => {
@@ -28,7 +29,13 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
     try {
       requireOrigin(request, config.appOrigin, false)
       const principal = authenticatedPrincipal ?? auth.readBearer(request)
-      const match = /^\/api\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|export|revisions|restore))?)?$/.exec(url.pathname)
+      if (url.pathname === '/api/stats' && analytics) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...responseHeaders, allow: 'GET' } })
+        const query = queryInput(url)
+        if (Object.hasOwn(query, 'siteId')) throw new DomainError('INVALID_INPUT', 'Site identity belongs in the route path')
+        return json(await analytics.getStats(principal, parseSiteInput(schemas.stats, query)))
+      }
+      const match = /^\/api\/sites(?:\/([a-f0-9]{32})(?:\/(file|files|files\/delete|visibility|expiration|export|revisions|restore|stats))?)?$/.exec(url.pathname)
       if (!match) throw new DomainError('NOT_FOUND', 'Not found')
       const [, siteId, resource] = match
       if (siteId && resource === 'export') return await exportResponse(request, sites, principal, siteId)
@@ -45,6 +52,9 @@ export function createApiHandler(config: AppConfig, auth: ReturnType<typeof crea
       if (siteId && !resource && request.method === 'GET') {
         parseSiteInput(schemas.get, { ...query, siteId })
         return json(await sites.getSite(principal, siteId))
+      }
+      if (siteId && resource === 'stats' && analytics && request.method === 'GET') {
+        return json(await analytics.getStats(principal, parseSiteInput(schemas.stats, { ...query, siteId })))
       }
       if (siteId && resource === 'revisions' && request.method === 'GET') {
         parseSiteInput(schemas.revisions, { ...query, siteId })
