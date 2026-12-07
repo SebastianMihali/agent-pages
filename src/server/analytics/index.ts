@@ -197,8 +197,13 @@ export async function createAnalytics(config: AppConfig, database: AppDatabase, 
     pending = []
     try {
       if (hits.length) apply(hits)
-      maintain()
-    } catch (error) { logFailure('analytics_flush_failed', error) }
+    } catch (error) {
+      // The batch is one transaction, so nothing was written: keep the hits for the next flush.
+      // Half the buffer stays free, so a persistent failure is retried every few thousand hits.
+      pending = hits.concat(pending).slice(-Math.floor(maxPending / 2))
+      logFailure('analytics_flush_failed', error)
+    }
+    try { maintain() } catch (error) { logFailure('analytics_maintenance_failed', error) }
   }
 
   maintain()
